@@ -1753,3 +1753,19 @@ SELECT config_key,
        jsonb_array_length(config_graficos->'charts') AS total_charts
 FROM tipo_ensayo WHERE config_key='limites';
 -- =============================================================
+
+-- =========================================================================
+-- SECCION: NUEVOS TIPOS DE ENSAYO GE / EA / ABRASION (FASE DE ESTUDIOS)
+-- Fecha: 2026-09-15 21:30
+-- Proposito: trazabilidad de la migracion 052
+--   (db/migrations/052_nuevos_tipos_ensayo_ge_ea_abrasion.sql): crea en
+--   tipo_ensayo los tipos Gravedad Especifica (E113), Equivalente de
+--   Arena (E114) y Abrasion de los Angeles (E207) con config_tabla/
+--   config_calculos/results_config. Ejecutada en produccion via SSH
+--   (respaldo previo: backup_tipo_ensayo_20260915). Idempotente.
+--   El motor web es config-driven: captura y calculo activos sin deploy.
+--   Los informes Excel de estos tipos se anadiran despues (builder +
+--   plantilla + reporteExcelService, requiere deploy).
+-- Verificacion:
+SELECT codigo, config_key, descripcion FROM tipo_ensayo ORDER BY codigo;
+-- =============================================================
