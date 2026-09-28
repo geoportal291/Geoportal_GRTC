@@ -617,9 +617,11 @@ function calcularDxGenerico(rows, data, porcentaje, valueKey = 'pasa') {
         }
     }
 
-    // Si el porcentaje es menor que el menor pasa registrado
+    // Si el porcentaje es menor que el menor pasa registrado, el diámetro
+    // no existe para este suelo (p. ej. D10 con pasa mínimo 10.04%): null
+    // para que la UI muestre "—" y Cu/Cc queden en 0 en vez de NaN.
     if (porcentaje < puntos[0].pasa) {
-        return 0;
+        return null;
     }
 
     // Si el porcentaje es mayor que el mayor pasa registrado
