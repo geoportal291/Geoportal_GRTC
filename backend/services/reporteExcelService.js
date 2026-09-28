@@ -18,6 +18,9 @@ const PLANTILLAS = {
     proctor: "informe_proctor.xlsm",
     granulometria: "informe_granulometria.xlsm",
     cbr: "informe_cbr.xlsm",
+    gravedad_especifica: "informe_gravedad_especifica.xlsm",
+    equivalente_arena: "informe_equivalente_arena.xlsm",
+    abrasion: "informe_abrasion.xlsm",
 };
 
 const NOMBRE_TIPO = {
@@ -25,6 +28,9 @@ const NOMBRE_TIPO = {
     proctor: "Proctor",
     granulometria: "Analisis_Granulometrico",
     cbr: "CBR",
+    gravedad_especifica: "Gravedad_Especifica",
+    equivalente_arena: "Equivalente_Arena",
+    abrasion: "Abrasion_Angeles",
 };
 
 const SCRIPT_PY = path.join(__dirname, "..", "python_worker", "excel_reporte.py");
