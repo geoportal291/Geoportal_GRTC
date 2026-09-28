@@ -1670,26 +1670,26 @@ const VisorGraficos = ({
 
   return (
     <div
-      className="container-fluid visor-graficos-scroll"
+      className="visor-graficos-scroll"
       style={{
         height: 'auto',
         minHeight: '400px',
         maxHeight: '85vh',
         overflowY: 'auto',
-        padding: '15px 20px',
+        padding: '6px 2px',
         scrollBehavior: 'smooth'
       }}
     >
-      <div className="row">
+      <div className="row g-0">
         {preparedCharts.map(({ chartConfig }, index) => {
           const chartId = chartConfig.id || `grafico-${index}`;
           return (
-            <div className="col-12 mb-4" key={chartId}>
+            <div className="col-12 mb-3" key={chartId}>
               <div
                 className="chart-container"
                 style={{
                   minHeight: getChartHeight(chartConfig),
-                  padding: "18px 18px 14px",
+                  padding: "10px 10px 8px",
                   borderRadius: "24px",
                   background: `
                                         radial-gradient(circle at top left, rgba(56,189,248,0.12), transparent 26%),
@@ -1709,8 +1709,8 @@ const VisorGraficos = ({
                 <div
                   style={{
                     position: "absolute",
-                    inset: "10px",
-                    borderRadius: "18px",
+                    inset: "5px",
+                    borderRadius: "14px",
                     border: "1px solid rgba(56, 189, 248, 0.10)",
                     boxShadow: "inset 0 0 24px rgba(56, 189, 248, 0.05)",
                     pointerEvents: "none",

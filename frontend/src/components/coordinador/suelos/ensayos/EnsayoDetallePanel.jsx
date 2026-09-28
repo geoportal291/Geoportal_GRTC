@@ -5,6 +5,7 @@ import { Chart, registerables } from "chart.js";
 import alertify from "alertifyjs";
 import "./ensayos.css";
 import "./VistaGeneralEnsayos.css";
+import "./EnsayoDetalleModal.css";
 import EnsayoFormulario from "./EnsayoFormulario.jsx";
 import VisorResultados from "./secciones/VisorResultados.jsx";
 import VisorGraficos from "./secciones/VisorGraficos.jsx";
@@ -1221,10 +1222,10 @@ export default function EnsayoDetallePanel({
         )}
       </div>
 
-      <div className={modalMode ? "ensayo-detail-savebar" : "d-grid mt-3 p-3"}>
+      <div className="ensayo-page-savebar">
         <button
           type="button"
-          className="btn btn-success ensayo-detail-savebtn"
+          className="btn btn-success ensayo-detail-savebtn ensayo-detail-savebtn-page"
           onClick={handleSaveEnsayo}
         >
           <i className="fas fa-save me-1"></i> Actualizar Ensayo

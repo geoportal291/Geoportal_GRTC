@@ -858,6 +858,12 @@
   font-size: 1rem;
 }
 
+/* La regla global .btn-secondary { width: 100% } estira el botón Volver;
+   con doble clase le ganamos en especificidad sin tocar el resto */
+.btn-expandable.btn-secondary {
+  width: 40px;
+}
+
 .btn-expandable .btn-text {
   opacity: 0;
   max-width: 0;

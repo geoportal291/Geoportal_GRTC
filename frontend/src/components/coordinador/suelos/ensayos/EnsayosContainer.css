@@ -3,6 +3,7 @@
     flex-direction: column;
     height: 100%;
     background-color: #f4f7f6;
+    padding: 0; /* El padding lateral lo pone .ensayos-content; así el contenido aprovecha el ancho */
 }
 
 .ensayos-navigation {
@@ -38,8 +39,9 @@
 
 .ensayos-content {
     flex-grow: 1;
-    padding: 10px 20px 20px 20px; /* Compactamos el espacio superior */
+    padding: 10px 12px 20px 12px; /* Compactamos el espacio superior y lateral */
     overflow-y: auto;
+    overflow-x: hidden; /* Los botones del header ya no generan scroll horizontal */
 }
 
 /* --- Scrollbar Estilizada Premium (Global para el Módulo) --- */
