@@ -166,7 +166,10 @@ def dibujar_bloque(doc, msp, px, py, progresivas, tramo_codigo):
                 continue
             y1 = yy_sup - top * ESCALA
             y2 = yy_sup - bot * ESCALA
-            nombre_capa = f"EST_{(estrato.get('nlp_clasificacion_sucs') or 'S/D')[:8]}".replace(" ", "_")
+            # nombre de capa: sin espacios NI '/' (ezdxf lo rechaza y AutoCAD
+            # tampoco lo admite); guiones y alphanumericos solamente
+            base_capa = (estrato.get('nlp_clasificacion_sucs') or 'SD').strip()
+            nombre_capa = "EST_" + "".join(ch for ch in base_capa[:8].upper() if ch.isalnum() or ch == "-") or "EST_SD" 
             true_color = color_true(estrato)
             if nombre_capa not in doc.layers:
                 doc.layers.add(nombre_capa, true_color=true_color)
