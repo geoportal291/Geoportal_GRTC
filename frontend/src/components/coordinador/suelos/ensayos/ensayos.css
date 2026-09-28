@@ -61,6 +61,35 @@
     color: #fff;
 }
 
+/* Botones del encabezado siempre expandidos: el colapsado a solo-icono
+   parecía roto y la animación de 1s se sentía lenta */
+.ensayo-header-actions .btn-expandable,
+.ensayo-header-actions .btn-expandable.btn-secondary {
+    width: auto;
+    height: 40px;
+    padding: 0 1rem;
+    border-radius: 10px;
+    transition: background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.ensayo-header-actions .btn-expandable .btn-text {
+    opacity: 1;
+    max-width: 220px;
+    margin-left: 0.5rem;
+}
+
+.ensayo-header-actions .btn-expandable:hover {
+    width: auto;
+    padding: 0 1rem;
+    transform: translateY(-1px);
+}
+
+/* Los premium fuerzan radius/padding con !important; igualamos la forma */
+.ensayo-header-actions .btn-pdf-premium.btn-expandable {
+    border-radius: 10px !important;
+    padding: 0 1rem !important;
+}
+
 .header h4 {
     color: #333;
     font-weight: 700;
