@@ -1769,3 +1769,16 @@ FROM tipo_ensayo WHERE config_key='limites';
 -- Verificacion:
 SELECT codigo, config_key, descripcion FROM tipo_ensayo ORDER BY codigo;
 -- =============================================================
+
+
+-- ============================================================
+-- [2026-09-29 11:30] MIGRACIÓN 053 — Roadmap suelos fase 2
+-- Propósito: (1) Cono de Arena MTC E 124 con % de compactación
+--   contra MDS de referencia; (2) Proctor A/B/C automático con
+--   % retenido 3/8" y 3/4"; (3) CBR campo variante (Estándar/
+--   Inalterada/Anillo/A25); (4) LWD con Evd por medición.
+-- Motor config-driven: sin deploy. Idempotente (backup 20260929).
+-- Archivo completo: db/migrations/053_cono_arena_proctor_abc_cbr_variantes_lwd.sql
+-- Estado: PENDIENTE de ejecutar en pgAdmin (Fly suspendido bloquea SSH).
+-- Verificación esperada al final: 9 tipos de ensayo (codigo 1-9).
+-- ============================================================
