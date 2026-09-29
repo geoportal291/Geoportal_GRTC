@@ -1,5 +1,7 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from fastapi.responses import JSONResponse
+import gc
+import re
 import xml.etree.ElementTree as ET
 
 # Crear un enrutador (Router) dedicado a todo lo que es 3D y topografía
@@ -29,6 +31,9 @@ async def analizar_landxml(file: UploadFile = File(...)):
                 contenido_str = contenido_bytes.decode('utf-16')
             except UnicodeDecodeError:
                 contenido_str = contenido_bytes.decode('latin-1', errors='replace')
+
+        # Liberar la copia en bytes cuanto antes (pico de memoria OOM con archivos grandes)
+        del contenido_bytes
         
         # Eliminar la declaración XML si existe, ya que pasar un string de Python con
         # declaración de encoding a ET.fromstring() causa ValueError
@@ -40,6 +45,8 @@ async def analizar_landxml(file: UploadFile = File(...)):
         
         # Parsear con ElementTree
         root = ET.fromstring(contenido_str)
+        # El string completo ya no se necesita: solo debe vivir el árbol
+        contenido_str = None
         
         # El namespace clásico de LandXML (puede variar, así que intentamos sin strict namespace iterando)
         # Vamos a quitar el namespace de los tags para facilitar la búsqueda
@@ -139,6 +146,18 @@ async def analizar_landxml(file: UploadFile = File(...)):
                     except Exception:
                         continue
 
+        # ── Liberar el árbol XML completo ANTES de unir el OBJ y serializar ──
+        # Es la mayor fuente de memoria (5-10x el tamaño del archivo); mantenerlo vivo
+        # junto a obj_lines provocó OOM (proceso python3 killed) con LandXML grandes.
+        superficies_encontradas = None
+        surface = None
+        definition = None
+        pnts = None
+        faces = None
+        root.clear()
+        del root
+        gc.collect()
+
         # Calcular centro UTM y HUELLA CONVEXA promediando vértices
         total_x = 0
         total_y = 0
@@ -190,7 +209,13 @@ async def analizar_landxml(file: UploadFile = File(...)):
         else:
             centro_utm = None
 
+        # ── Liberar estructuras auxiliares grandes antes de unir y serializar ──
+        all_coords = None
+        vertex_id_to_obj_index = None
+        gc.collect()
         obj_content = "\n".join(obj_lines)
+        obj_lines = None
+        gc.collect()
 
         data_extraida = {
             "nombre_proyecto": project_name,

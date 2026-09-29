@@ -120,6 +120,7 @@ export default function Vista3D() {
     const batchBuildParamsRef = useRef(null);
     const corridorClipRef = useRef(true);
     const corridorPolygonRef = useRef(null);
+    const meshDatumOffsetRef = useRef(0); // delta cota LandXML vs terreno del globo (calibración)
 
     // --- MOTOR DE PROGRESIVAS ---
     useProgresivasData();
@@ -166,7 +167,7 @@ export default function Vista3D() {
         const showHipsoSurface = mapStyle === 'hipso' || mapStyle === 'estratos' || isDioramaActive;
         const showMeshOverlay = mapStyle === 'malla';
         const showBoundaryLines = mapStyle !== 'malla' && !isDioramaActive;
-        const surfaceAlpha = isDioramaActive ? 150 : 255;
+        const surfaceAlpha = 255; // Opaca SIEMPRE: translúcida dejaba ver el vacío negro del hueco del diorama
 
         const midZ = minZ + (maxZ - minZ) / 2.0;
         // La malla fija la base de exageración de todo el escenario (globo, calicatas y muro la siguen).
@@ -174,7 +175,11 @@ export default function Vista3D() {
 
         const vertices = verticesInfo.map(vi => {
             const exaggeratedZ = exaggerateZ(vi.z, zExag, { surfaceBase: midZ });
-            return Cartesian3.fromDegrees(vi.lon, vi.lat, exaggeratedZ + 2.5);
+            // La malla se asienta sobre el terreno del globo: se resta el delta de datum
+            // medido por calibrateMeshDatum (cotas LandXML vs terreno Esri) + 1.5 m para
+            // que el trazado pegado al suelo no quede enterrado bajo la superficie opaca.
+            const calibratedZ = exaggeratedZ - (meshDatumOffsetRef.current || 0);
+            return Cartesian3.fromDegrees(vi.lon, vi.lat, calibratedZ + 1.5);
         });
 
         // Limpieza de previos
@@ -228,7 +233,7 @@ export default function Vista3D() {
         // --- PRIMITIVOS ---
         const solidPrimitiveHipso = new Primitive({
             geometryInstances: new GeometryInstance({ geometry: solidGeometryHipso }),
-            appearance: new PerInstanceColorAppearance({ flat: false, translucent: isDioramaActive, closed: false }),
+            appearance: new PerInstanceColorAppearance({ flat: false, translucent: false, closed: false }),
             asynchronous: false,
             show: showHipsoSurface
         });
@@ -818,7 +823,13 @@ export default function Vista3D() {
             localMaxHeight: getDioramaLocalMaxHeight({ surfaceReferenceZ: surfaceRenderZ, sizeMeters, maxZ: surfRenderZ(maxZ) }),
             surfaceHeight: surfaceRenderZ
         };
-        applyDioramaTerrainMask(roundedRectLonLat);
+        // El hueco se recorta un 4% MÁS PEQUEÑO que la caja: deja un borde de terreno
+        // alrededor del chunk que tapa el vacío negro del corte (rim del diorama).
+        const maskRect = roundedRectLonLat.map(({ lon, lat }) => ({
+            lon: centerLon + (lon - centerLon) * 0.96,
+            lat: centerLat + (lat - centerLat) * 0.96
+        }));
+        applyDioramaTerrainMask(maskRect);
 
         const controller = viewer.scene?.screenSpaceCameraController;
         if (controller) {
@@ -994,6 +1005,56 @@ export default function Vista3D() {
         viewer.scene.requestRender();
     }, [Cartesian2, Cartesian3, Color, LabelStyle, VerticalOrigin, buildLocalRoadPositions, clearLocalOverlays, resolveProgressivaAnchor, depthRenderZ, currentZExag]);
 
+    /**
+     * AUTO-CALIBRACIÓN DE DATUM VERTICAL: mide el delta entre las cotas del LandXML
+     * (geoidales/MSL del levantamiento) y el terreno del globo (Esri) en ~25 puntos
+     * repartidos por la malla, y guarda la mediana como desfase a restar al render.
+     * Sin esto, la malla "flota" 5-10 m sobre la carretera (clampToGround al globo).
+     */
+    const calibrateMeshDatum = useCallback(async () => {
+        const viewer = viewerRef.current;
+        const vertices = currentModelDataRef.current?.activeVertices;
+        if (!viewer || viewer.isDestroyed() || !vertices?.length) return 0;
+
+        const tProvider = viewer.scene?.terrainProvider || viewer.terrainProvider;
+        // Con terreno plano (elipsoide) no hay contra qué calibrar
+        if (!tProvider || tProvider.constructor?.name === 'EllipsoidTerrainProvider') return 0;
+
+        const MUESTRAS = 25;
+        const stride = Math.max(1, Math.floor(vertices.length / MUESTRAS));
+        const muestras = [];
+        for (let i = 0; i < vertices.length && muestras.length < MUESTRAS; i += stride) {
+            const v = vertices[i];
+            if (Number.isFinite(v.lon) && Number.isFinite(v.lat) && Number.isFinite(v.z)) {
+                muestras.push(v);
+            }
+        }
+        if (muestras.length < 5) return 0;
+
+        try {
+            await waitForTerrainReady(tProvider);
+            const cartos = muestras.map(v => Cartographic.fromDegrees(v.lon, v.lat));
+            const sampled = await chunkedSampleTerrain(Cesium, tProvider, cartos);
+            const offsets = muestras
+                .map((v, i) => v.z - (sampled[i]?.height || 0))
+                .filter(Number.isFinite)
+                .sort((a, b) => a - b);
+            if (offsets.length < 5) return 0;
+
+            const mediana = offsets[Math.floor(offsets.length / 2)];
+            // Guardia: un delta mayor a ±300 m indica datos basura (elipsoide, alturas 0);
+            // en ese caso se desactiva la calibración en vez de hundir la malla.
+            if (Math.abs(mediana) > 300) return 0;
+
+            meshDatumOffsetRef.current = mediana;
+            console.log(`[Vista3D] Calibración de datum: malla ajustada ${mediana.toFixed(2)} m para asentarse en el terreno.`);
+            return mediana;
+        } catch (e) {
+            console.warn('[Vista3D] No se pudo calibrar el datum de la malla:', e.message);
+            return 0;
+        }
+    }, []);
+
     const renderModelChunk = useCallback((modelData, progressiva = null) => {
         if (!modelData?.rawVertices?.length || !modelData?.rawIndicesTriangulos?.length) {
             return;
@@ -1030,14 +1091,12 @@ export default function Vista3D() {
                 const vc = rawVertices[c];
                 if (!va || !vb || !vc) continue;
 
-                const centroidX = (va.x + vb.x + vc.x) / 3;
-                const centroidY = (va.y + vb.y + vc.y) / 3;
-                const centroidInside = (
-                    Math.abs(centroidX - centerX) <= halfW &&
-                    Math.abs(centroidY - centerY) <= halfD
-                );
+                // RECORTE ESTRICTO: solo triángulos con los 3 vértices dentro de la caja.
+                // Con el criterio de centroide, triángulos grandes de mallas ralas derramaban
+                // vértices varios metros fuera del diorama.
+                const allInside = withinChunk(va) && withinChunk(vb) && withinChunk(vc);
 
-                if (centroidInside) {
+                if (allInside) {
                     croppedTriangles.push(a, b, c);
                 } else if (withinChunk(va) || withinChunk(vb) || withinChunk(vc)) {
                     fallbackTriangles.push(a, b, c);
@@ -1045,6 +1104,22 @@ export default function Vista3D() {
             }
 
             selectedTriangles = croppedTriangles.length > 0 ? croppedTriangles : fallbackTriangles;
+        }
+
+        // ── DECIMACIÓN PARA LA VISTA GLOBAL (rendimiento en PCs modestas) ────────
+        // En vista de todo el tramo no se necesita detalle milimétrico: se muestrea una
+        // fracción uniforme de triángulos (misma cobertura, ~150k máx). El detalle
+        // completo se conserva en el diorama (área pequeña, chunk sin decimar).
+        if (!isChunkMode && selectedTriangles.length / 3 > 150000) {
+            const totalTris = selectedTriangles.length / 3;
+            const stride = Math.ceil(totalTris / 150000);
+            const decimated = [];
+            for (let t = 0; t < totalTris; t += stride) {
+                const base = t * 3;
+                decimated.push(selectedTriangles[base], selectedTriangles[base + 1], selectedTriangles[base + 2]);
+            }
+            selectedTriangles = decimated;
+            console.log(`[Vista3D] Malla global decimada: ${totalTris} → ${selectedTriangles.length / 3} triángulos (stride ${stride}) para rendimiento.`);
         }
 
         if (!selectedTriangles.length) {
@@ -2089,8 +2164,18 @@ export default function Vista3D() {
 
                 const getLatestSelection = () => selectedProgressivaRef.current;
                 currentModelDataRef.current = parsedModelData;
+                // Nuevo modelo → se descarta el delta del modelo anterior y se renderiza
+                // de inmediato; la calibración de datum corrige la altura unos instantes después.
+                meshDatumOffsetRef.current = 0;
                 setModelMeshVersion(prev => prev + 1);
                 renderModelChunk(parsedModelData, getLatestSelection());
+
+                // Auto-calibración de datum: medir delta malla-vs-terreno y re-renderizar
+                calibrateMeshDatum().then((delta) => {
+                    if (delta && !viewerRef.current?.isDestroyed()) {
+                        renderModelChunk(currentModelDataRef.current, getLatestSelection());
+                    }
+                }).catch(() => { });
 
                 const activeMesh = currentModelDataRef.current;
                 const activeMinZ = activeMesh?.activeMinZ ?? rawMinZ;

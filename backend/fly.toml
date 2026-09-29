@@ -3,7 +3,7 @@
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 #
 
-app = 'geoportal-backend-setiembre--cied'
+app = 'geoportal-backend-setiembre--cied-ei86'
 primary_region = 'gru'
 
 [http_service]
@@ -18,10 +18,9 @@ primary_region = 'gru'
   processes = ['app']
 
 [[vm]]
-  size = 'shared-cpu-2x'
-  memory = '4gb'
-  cpu_kind = 'shared'
-  cpus = 2
-  memory_mb = 4096
+  # 8 GB: el worker Python parsea LandXML grandes en RAM (pico ~6 GB con archivos
+  # de cientos de MB); con 4 GB el kernel mataba el proceso (OOM → socket hang up).
+  # Revertir a 4 GB si el uso baja: size = 'shared-cpu-2x'
+  size = 'shared-cpu-4x'
 
 

@@ -65,6 +65,7 @@ const perfilDxfService = require('./services/perfilDxfService');
 const clasificacionSueloService = require('./services/clasificacionSueloService');
 const fichaCalicataService = require('./services/fichaCalicataService');
 const { uploadFileToNAS, deleteFileFromNAS } = require('./services/nasStorageService');
+const storageService = require('./services/storageService');
 
 console.log('DEBUG: Servidor backend iniciando...');
 require('dotenv').config();
@@ -164,24 +165,25 @@ async function resolveLandXmlObjStorage({
     const finalObjFilename = `${Date.now()}_${cleanBaseName}.obj`;
 
     try {
-        console.log(`[DEBUG 3D] Malla excede 10MB. Subiendo OBJ completo al NAS: ${targetFolder}/${finalObjFilename}`);
-        const publicUrl = await uploadFileToNAS(
+        console.log(`[DEBUG 3D] Malla excede 10MB. Subiendo OBJ completo a Oracle Object Storage: ${targetFolder}/${finalObjFilename}`);
+        const publicUrl = await storageService.uploadFile(
             Buffer.from(objContent, 'utf-8'),
             targetFolder,
-            finalObjFilename
+            finalObjFilename,
+            'text/plain'
         );
 
         return {
             urlArchivoFinal: publicUrl,
             metadataPatch: {
-                obj_storage: 'NAS',
+                obj_storage: 'ORACLE',
                 obj_filename: finalObjFilename,
                 obj_resolution: 'FULL'
             }
         };
     } catch (storageError) {
         const status = storageError.response?.status;
-        console.warn(`[DEBUG 3D] Falló upload de OBJ completo al NAS (${status || storageError.message}). Intentando versión reducida...`);
+        console.warn(`[DEBUG 3D] Falló upload de OBJ a Oracle (${status || storageError.message}). Intentando versión reducida...`);
 
         const simplifiedObjContent = simplifyObjContent(objContent);
         if (!simplifiedObjContent) {
@@ -221,10 +223,7 @@ async function resolveLandXmlObjStorage({
 
 const whitelist = [
     'http://localhost:3000',
-    'https://geoportalbetav3.fly.dev',
-    'https://geoportal-frontend-1.fly.dev',
-    'https://geoportal-frontend-julio.fly.dev',
-    'https://geoportal-frontend-setiembre-cied.fly.dev'
+    'https://geoportal-frontend-setiembre-cied-ei86.fly.dev'
 ];
 
 const corsOptions = {
@@ -872,10 +871,11 @@ app.get('/api/modelos-3d/:id/obj', authenticateToken, async (req, res) => {
         }
 
         // STREAMING: el OBJ se transmite tal como llega del almacenamiento remoto, sin
-        // cargarlo completo en memoria. Con responseType:'text' se duplicaba la RAM
-        // (buffer + string) y con mallas grandes la máquina Fly (2 vCPU / 4 GB) llegaba a
-        // OOM/reinicio → HTTP 530 intermitente que veía el frontend.
-        const remoteResponse = await axios.get(modelo.url_archivo, {
+        // cargarlo completo en memoria (evita OOM en la máquina Fly de 4 GB).
+        // Si la malla vive en nuestro bucket Oracle (privado), se firma la descarga;
+        // para cualquier otra URL remota se usa tal cual.
+        const sourceUrl = await storageService.presignDownloadUrl(modelo.url_archivo) || modelo.url_archivo;
+        const remoteResponse = await axios.get(sourceUrl, {
             responseType: 'stream',
             timeout: 120000,
             maxContentLength: Infinity,
@@ -1067,9 +1067,13 @@ app.delete('/api/modelos-3d/:id', authenticateToken, async (req, res) => {
 
         if (existingModel.url_archivo && !['DB_EMBEDDED_OBJ', 'STREAMING_LOCAL_SIN_MALLA', 'PENDIENTE'].includes(existingModel.url_archivo)) {
             try {
-                await deleteFileFromNAS(existingModel.url_archivo);
+                // Oracle primero (driver actual); NAS como limpieza de legados antiguos
+                const removedFromOracle = await storageService.deleteFile(existingModel.url_archivo).catch(() => false);
+                if (!removedFromOracle) {
+                    await deleteFileFromNAS(existingModel.url_archivo);
+                }
             } catch (cleanupError) {
-                console.warn('[DEBUG 3D] No se pudo eliminar la malla OBJ del NAS:', cleanupError.message);
+                console.warn('[DEBUG 3D] No se pudo eliminar la malla OBJ del almacenamiento:', cleanupError.message);
             }
         }
 
