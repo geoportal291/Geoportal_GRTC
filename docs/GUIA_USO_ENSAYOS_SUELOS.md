@@ -1,13 +1,36 @@
 # GUÍA DE USO — MÓDULO DE MECÁNICA DE SUELOS DEL GEOPORTAL GRTC
 
-Manual de capacitación para el laboratorio y campo. Objetivo: que cualquier persona
-pueda **capturar ensayos, revisar cálculos y descargar informes** sin usar el Excel
-original, y que quien necesite seguir en Excel pueda hacerlo porque los informes
-descargados conservan las **fórmulas vivas y las macros** del formato MTC.
+Manual para el laboratorio y campo. Para alguien que **ya usa el geoportal**:
+aquí se explica cómo aprovechar el módulo de ensayos — capturar, revisar
+cálculos y descargar los informes — sin usar el Excel original. Quien necesite
+seguir en Excel podrá hacerlo: los informes descargados conservan las
+**fórmulas vivas y las macros** del formato MTC.
 
 ---
 
-## 1. LA IDEA EN 30 SEGUNDOS
+## 1. ANTES DE EMPEZAR: ENTRAR AL MÓDULO
+
+Aunque ya conoces el geoportal, repasa el acceso:
+
+1. Abre el navegador **Chrome** o **Edge** (actualizado).
+2. Entra a la dirección del geoportal:
+   `https://geoportal-frontend-setiembre-cied-ei86.fly.dev`
+3. Inicia sesión con tu **usuario y contraseña** (los asigna el administrador).
+4. En el menú lateral, entra a **Mecánica de Suelos**.
+5. Ya dentro, ubica las secciones con el mapa del punto 2.
+
+**Además, para los informes Excel**: Excel instalado en Windows (2016 o
+superior) con permiso para ejecutar **macros**. La primera vez que abras un
+informe:
+- Excel mostrará una barra amarilla: clic en **Habilitar edición**.
+- Luego clic en **Habilitar contenido** (permite las macros).
+- Si Excel avisa "ubicación no confiable": ejecutar una sola vez el script
+  `scripts/habilitar_macros_confianza.ps1` del proyecto (agrega tu carpeta de
+  Descargas como ubicación confiable de Excel).
+
+---
+
+## 2. LA IDEA EN 30 SEGUNDOS
 
 Antes: se llenaba el Excel del Ing, las fórmulas calculaban y se imprimía.
 
@@ -17,28 +40,12 @@ Ahora:
 3. Si se quiere el papel de siempre, se descarga el **Informe Excel (.xlsm)**
    idéntico al formato MTC, con las fórmulas y el botón ACTUALIZAR REPORTE.
 
-Los ensayos quedan guardados en una base central: todos ven la misma información,
-con historial y sin archivos volando por WhatsApp.
+Los ensayos quedan guardados en una base central: todos ven la misma
+información, con historial y sin archivos volando por WhatsApp.
 
 ---
 
-## 2. ANTES DE EMPEZAR
-
-- **Cuenta**: necesitas usuario y contraseña del geoportal (la asigna el administrador).
-- **Navegador**: Chrome o Edge actualizados.
-- **Para los informes Excel**: Excel instalado en Windows (2016 o superior) con
-  permiso para ejecutar **macros**. La primera vez que abras un informe:
-  1. Excel mostrará una barra amarilla: clic en **Habilitar edición**.
-  2. Luego clic en **Habilitar contenido** (permite las macros).
-  3. Si Excel avisa "ubicación no confiable": ejecutar una sola vez el script
-     `scripts/habilitar_macros_confianza.ps1` del proyecto (agrega tu carpeta
-     de Descargas como ubicación confiable).
-
----
-
-## 3. DÓNDO ESTÁ CADA COSA (MAPA DEL MÓDULO)
-
-Entrar al geoportal → **Mecánica de Suelos** (menú del coordinador):
+## 3. DÓNDE ESTÁ CADA COSA (MAPA DEL MÓDULO)
 
 | Sección | Para qué sirve |
 |---|---|
@@ -88,9 +95,10 @@ Muestra de campo (calicata/cantera)
 6. Pulsar **Actualizar Ensayo** (botón verde de abajo). Listo: quedó guardado
    en la base central.
 
-> **Ojo**: si te equivocas, vuelve a editar y guardar de nuevo; siempre se puede
-> corregir. El estado del ensayo (Pendiente / En Progreso / Completado / Aprobado
-> / Rechazado) se cambia en el panel "Información General" con el desplegable.
+> **Ojo**: si te equivocas, vuelve a editar y guardar de nuevo; siempre se
+> puede corregir. El estado del ensayo (Pendiente / En Progreso / Completado /
+> Aprobado / Rechazado) se cambia en el panel "Información General" con el
+> desplegable.
 
 ### 5.1 Qué se captura en cada ensayo y qué entrega
 
@@ -106,8 +114,8 @@ Muestra de campo (calicata/cantera)
 
 ### 5.2 Detalles que conviene saber
 
-- **D10 (y Cu/Cc) pueden quedar vacíos**: si el % que pasa nunca cruza el 10 %,
-  ese diámetro no existe en el suelo — no es un error del sistema.
+- **D10 (y Cu/Cc) pueden quedar vacíos**: si el % que pasa nunca cruza el
+  10 %, ese diámetro no existe en el suelo — no es un error del sistema.
 - **LL solo con 2+ puntos** de golpes; con un punto no hay regresión.
 - La **carta de plasticidad** dibuja la línea A, la línea U y el punto de tu
   muestra (LL vs IP) — sirve para validar visualmente el resultado.
@@ -133,7 +141,8 @@ Disponible para los 7 tipos de ensayo.
    clasificación **SUCS y AASHTO**, MDS/OCH del proctor, CBR de diseño y
    **correlaciones de CBR** (IG, CBR por densidad y CBR'' = 4250/(LL−IP)),
    igual que la hoja "Res" del Excel original.
-3. Si al estrato le falta algún ensayo, la ficha pone "—" en ese dato sin romperse.
+3. Si al estrato le falta algún ensayo, la ficha pone "—" en ese dato sin
+   romperse.
 
 ### 6.3 Perfil estratigráfico en DXF (para AutoCAD)
 1. Abrir la vista del **perfil** del tramo.
@@ -143,7 +152,8 @@ Disponible para los 7 tipos de ensayo.
    nombradas `EST_<SIMBOLO>`. Se abre directo en AutoCAD/BricsCAD.
 
 > Los símbolos del perfil salen de la clasificación SUCS del estrato: si un
-> estrato no está clasificado, la franja va genérica. Primero clasifica (punto 7).
+> estrato no está clasificado, la franja va genérica. Primero clasifica
+> (punto 7).
 
 ### 6.4 PDF del ensayo
 Botón **Exportar Informe** (rojo) en el ensayo: abre la vista imprimible y de
@@ -156,7 +166,7 @@ ahí se guarda como PDF (Ctrl+P → Guardar como PDF).
 **Requisito**: que el estrato tenga su **granulometría** y sus **límites**
 capturados (el clasificador cruza ambos, como el VBA del Ing).
 
-1. Ir al estrato y pulsar el botón **Clasificar** (lupa/🔬).
+1. Ir al estrato y pulsar el botón **Clasificar** (icono de lupa).
 2. El sistema calcula y guarda:
    - **SUCS** (ASTM D2487) con símbolo simple o doble (ej. GP-GM),
    - **AASHTO** (M 145) con índice de grupo (ej. A-1-a (0)),
@@ -208,6 +218,6 @@ resultados guardados.
 
 ---
 
-*Guía generada a partir del módulo implementado en el geoportal (commits 9cdb134…2112e88).
-Los informes replican los formatos oficiales MTC del Ing Erick; los libros .xlsm
-descargados mantienen macros y fórmulas para continuar el flujo en Excel.*
+*Guía generada a partir del módulo implementado en el geoportal. Los informes
+replican los formatos oficiales MTC del Ing Erick; los libros .xlsm descargados
+mantienen macros y fórmulas para continuar el flujo en Excel.*
