@@ -3267,6 +3267,24 @@ app.get('/debug/anuncios', async (req, res) => {
 
 // --- Rutas de Imágenes de Progresivas ---
 
+app.get('/api/proyectos/:proyectoId/entregable-suelos/maestro-excel', authenticateToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const controller = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) controller.abort(); });
+    try {
+        const archivo = await require('./services/maestroSuelosService').generarMaestro(
+            req.params.proyectoId, req.query.tramoId ?? null, req.user, controller.signal);
+        if (controller.signal.aborted) { await archivo.limpiar(); return; }
+        res.download(archivo.ruta, archivo.nombre, (err) => {
+            archivo.limpiar().catch((cleanupErr) => console.error('[maestro cleanup]', cleanupErr.message));
+            if (err && !res.headersSent) res.status(500).json({ error: 'No se pudo descargar el maestro' });
+        });
+    } catch (err) {
+        console.error('[maestro suelos]', err.message, err.detail || '');
+        if (!controller.signal.aborted && !res.headersSent) res.status(err.status || 500).json({ error: err.status ? err.message : 'No se pudo generar el maestro' });
+    }
+});
+
 app.get('/api/progresivas/:id/entregable-suelos/excel', authenticateToken, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     let archivo;

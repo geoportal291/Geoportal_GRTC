@@ -1797,3 +1797,49 @@ FROM ensayos ens JOIN estratos est ON est.id = ens.estrato_id
 LEFT JOIN tipo_ensayo te ON te.id = ens.tipo_ensayo
 WHERE est.parent_type = 'progresiva' AND est.parent_id = $1
 ORDER BY est.orden, ens.fecha DESC NULLS LAST, ens.id DESC LIMIT 201;
+
+-- 2026-10-05 15:00 America/Lima - Maestro MTC: paginado de calicatas y ensayos por proyecto/tramo; no ejecutadas.
+SELECT p.id, p.codigo, p.nombre, p.descripcion, p.lado, p.coordenada_este,
+ p.coordenada_norte, p.fecha_ejecucion, t.id AS tramo_id, t.nombre AS tramo_nombre, t.codigo AS tramo_codigo,
+ COALESCE((SELECT json_agg(e ORDER BY e.orden, e.id) FROM estratos e
+ WHERE e.parent_type='progresiva' AND e.parent_id=p.id), '[]'::json) AS estratos
+ FROM progresivas p JOIN progresivas t ON t.id=p.parent_id
+ WHERE t.proyecto_id=$1 AND ($2::integer IS NULL OR t.id=$2) AND p.id>$3
+ ORDER BY p.id LIMIT 25;
+SELECT ens.id, ens.tipo_ensayo, ens.datos_formulario AS datos_ensayo,
+ ens.resultado, ens.codigo_ensayo, ens.nombre_ensayo, ens.estado, te.config_key,
+ row_to_json(est) AS estrato,
+ json_build_object('id',p.id,'codigo',p.codigo,'nombre',p.nombre,'descripcion',p.descripcion,
+ 'lado',p.lado,'coordenada_este',p.coordenada_este,'coordenada_norte',p.coordenada_norte,
+ 'fecha_ejecucion',p.fecha_ejecucion) AS calicata,
+ json_build_object('id',t.id,'codigo',t.codigo,'nombre',t.nombre) AS tramo
+ FROM ensayos ens JOIN estratos est ON est.id=ens.estrato_id
+ JOIN progresivas p ON est.parent_type='progresiva' AND est.parent_id=p.id
+ JOIN progresivas t ON t.id=p.parent_id LEFT JOIN tipo_ensayo te ON te.id=ens.tipo_ensayo
+ WHERE t.proyecto_id=$1 AND ($2::integer IS NULL OR t.id=$2) AND ens.id>$3
+ ORDER BY ens.id LIMIT 25;
+
+-- 2026-10-05 15:10 America/Lima - Maestro MTC incluye ensayos canteras/fuentes; reemplazo consulta paginada anterior, no ejecutada.
+SELECT ens.id, ens.tipo_ensayo, ens.datos_formulario AS datos_ensayo,
+ ens.resultado, ens.codigo_ensayo, ens.nombre_ensayo, ens.estado, te.config_key,
+ row_to_json(est) AS estrato,
+ json_build_object('id',COALESCE(p.id,can.id,fa.id),'codigo',COALESCE(p.codigo,can.nombre,fa.nombre),'nombre',COALESCE(p.nombre,can.nombre,fa.nombre),'parent_type',est.parent_type,'descripcion',p.descripcion,
+ 'lado',p.lado,'coordenada_este',p.coordenada_este,'coordenada_norte',p.coordenada_norte,
+ 'fecha_ejecucion',p.fecha_ejecucion) AS calicata,
+ json_build_object('id',COALESCE(t.id,can.tramo_id,fa.tramo_id),'codigo',t.codigo,'nombre',t.nombre) AS tramo
+ FROM ensayos ens JOIN estratos est ON est.id=ens.estrato_id
+ LEFT JOIN progresivas p ON est.parent_type='progresiva' AND est.parent_id=p.id
+ LEFT JOIN progresivas t ON t.id=p.parent_id
+ LEFT JOIN canteras can ON est.parent_type='cantera' AND est.parent_id=can.id
+ LEFT JOIN fuentes_agua_suelos fa ON est.parent_type='fuente_agua' AND est.parent_id=fa.id
+ LEFT JOIN tipo_ensayo te ON te.id=ens.tipo_ensayo
+ WHERE COALESCE(t.proyecto_id,p.proyecto_id,can.id_proyecto,fa.id_proyecto)=$1
+ AND ($2::integer IS NULL OR COALESCE(t.id,can.tramo_id,fa.tramo_id)=$2) AND ens.id>$3
+ ORDER BY ens.id LIMIT 25;
+
+-- 2026-10-05 15:40 America/Lima - Inspección de datos_formulario por tipo de ensayo para el mapeo del maestro MTC; NO ejecutada (autenticación local falló).
+SELECT te.config_key, te.nombre, COUNT(*) OVER (PARTITION BY te.config_key) AS total,
+       LEFT(e.datos_formulario::text, 400) AS muestra
+FROM ensayos e JOIN tipo_ensayo te ON te.id = e.tipo_ensayo
+WHERE e.id IN (SELECT MIN(id) FROM ensayos GROUP BY tipo_ensayo)
+ORDER BY te.config_key;
