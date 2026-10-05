@@ -1,6 +1,7 @@
 const db = require('../conexion');
 const XLSX = require('xlsx');
 const clasificacionSueloService = require('./clasificacionSueloService');
+const { construirReferencia } = require('./proctorGranulometriaService');
 
 // IDs semilla en tipo_ensayo: 1=granulometria, 2=limites. Al guardar uno de
 // estos ensayos, el estrato se reclasifica (SUCS/AASHTO) en segundo plano.
@@ -1747,6 +1748,18 @@ const getEnsayoDetailsById = async (id) => {
         if (!row) return null;
         const hydratedRow = await ensureEnsayoDerivedFields(row, db);
 
+        let proctorGranulometria = null;
+        if (hydratedRow.config_key === 'proctor' && hydratedRow.estrato_id) {
+            const granulometrias = await db.query(`
+                SELECT ens.id, ens.resultado
+                FROM ensayos ens
+                JOIN tipo_ensayo te ON te.id = ens.tipo_ensayo
+                WHERE ens.estrato_id = $1 AND te.config_key = 'granulometria'
+                ORDER BY ens.fecha DESC NULLS LAST, ens.id DESC
+            `, [hydratedRow.estrato_id]);
+            proctorGranulometria = construirReferencia(granulometrias.rows);
+        }
+
         const coordE = hydratedRow.prog_coordenada_este || hydratedRow.tramo_coordenada_este || hydratedRow.can_coordenada_este || hydratedRow.fa_coordenada_este || null;
         const coordN = hydratedRow.prog_coordenada_norte || hydratedRow.tramo_coordenada_norte || hydratedRow.can_coordenada_norte || hydratedRow.fa_coordenada_norte || null;
         const lado = hydratedRow.prog_lado || hydratedRow.can_lado || hydratedRow.fa_lado || hydratedRow.lado || null;
@@ -1756,6 +1769,7 @@ const getEnsayoDetailsById = async (id) => {
             ...hydratedRow,
             // Compatibilidad con el frontend actual.
             datos_ensayo: hydratedRow.datos_formulario,
+            proctor_granulometria: proctorGranulometria,
             tipo_ensayo_id: hydratedRow.tipo_ensayo,
             proyecto_id: hydratedRow.proyecto_id_progresiva || hydratedRow.proyecto_id_cantera || hydratedRow.proyecto_id_fa || hydratedRow.proyecto_id || null,
             proyecto_nombre: hydratedRow.proyecto_nombre_progresiva || hydratedRow.proyecto_nombre_cantera || hydratedRow.proyecto_nombre_fa || null,

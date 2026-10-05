@@ -522,8 +522,18 @@ export default function EnsayoDetallePanel({
             formDataObject = {};
           }
         }
+        const snapshotGuardado = JSON.stringify(formDataObject || {});
+        const fuenteProctor = data.proctor_granulometria;
+        const pathsProctor = ["general_fields.retenido_3_8", "general_fields.retenido_3_4"];
+        if (fuenteProctor?.estado === "disponible" &&
+            pathsProctor.every((path) => !hasValue(getValueAtPath(formDataObject, path))) &&
+            pathsProctor.every((path) => typeof fuenteProctor.datos?.[path] === "number" &&
+              Number.isFinite(fuenteProctor.datos[path]) && fuenteProctor.datos[path] >= 0 && fuenteProctor.datos[path] <= 100)) {
+          formDataObject = cloneJson(formDataObject);
+          pathsProctor.forEach((path) => setValueAtPath(formDataObject, path, fuenteProctor.datos[path]));
+        }
         setFormData(formDataObject);
-        setInitialFormSnapshot(JSON.stringify(formDataObject || {}));
+        setInitialFormSnapshot(snapshotGuardado);
 
         if (data.parent_type === "progresiva") {
           setInfoGeneral({
@@ -728,6 +738,23 @@ export default function EnsayoDetallePanel({
 
       return newState;
     });
+  };
+
+  const handleUsarGranulometria = () => {
+    const referencia = ensayoDetails?.proctor_granulometria;
+    if (referencia?.estado !== "disponible") return;
+    const paths = ["general_fields.retenido_3_8", "general_fields.retenido_3_4"];
+    if (!paths.every((path) => typeof referencia.datos?.[path] === "number" &&
+        Number.isFinite(referencia.datos[path]) && referencia.datos[path] >= 0 && referencia.datos[path] <= 100)) {
+      alertify.error("La granulometría no contiene ambos retenidos válidos.");
+      return;
+    }
+    setFormData((prev) => {
+      const next = cloneJson(prev);
+      paths.forEach((path) => setValueAtPath(next, path, referencia.datos[path]));
+      return next;
+    });
+    alertify.success("Retenidos incorporados. Actualiza el ensayo para guardar los cambios.");
   };
 
   const handleSaveEnsayo = async () => {
@@ -1200,6 +1227,36 @@ export default function EnsayoDetallePanel({
         </div>
       </div>
       <div className="ensayo-tab-content-area">
+        {activeTab === "formulario" && ensayoDetails?.proctor_granulometria && (
+          <div className="alert alert-info" role="status">
+            <strong>Proctor: granulometría del mismo estrato</strong>
+            {ensayoDetails.proctor_granulometria.estado === "disponible" ? (
+              <>
+                <p className="mb-2">
+                  Ensayo #{ensayoDetails.proctor_granulometria.ensayo_id}: retenido acumulado
+                  3/8″ {ensayoDetails.proctor_granulometria.datos?.["general_fields.retenido_3_8"]}% y
+                  3/4″ {ensayoDetails.proctor_granulometria.datos?.["general_fields.retenido_3_4"]}%.
+                  Al aplicar se reemplazan ambos campos del formulario.
+                  Si estaban vacíos se completan automáticamente; actualiza el ensayo para guardar la referencia.
+                </p>
+                <button type="button" className="btn btn-outline-primary btn-sm" onClick={handleUsarGranulometria}>
+                  Usar granulometría del estrato
+                </button>
+              </>
+            ) : (
+              <p className="mb-0">
+                {ensayoDetails.proctor_granulometria.estado === "ambigua"
+                  ? "Hay varias granulometrías asociadas. Verifica la muestra e ingresa los retenidos correspondientes."
+                  : ensayoDetails.proctor_granulometria.estado === "incompleta"
+                    ? "La granulometría asociada aún no tiene ambos retenidos válidos."
+                    : "No hay una granulometría asociada al estrato. Puedes ingresar los retenidos manualmente."}
+              </p>
+            )}
+            {ensayoDetails.proctor_granulometria.advertencias?.map((advertencia, index) => (
+              <p key={index} className="mb-0 mt-1">{advertencia}</p>
+            ))}
+          </div>
+        )}
         {activeTab === "formulario" && formConfig && (
           <EnsayoFormulario
             data={formData}

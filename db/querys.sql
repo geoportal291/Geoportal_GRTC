@@ -783,7 +783,7 @@ ALTER TABLE alcantarillas ADD COLUMN entregable VARCHAR(255);
 ALTER TABLE senales_preventivas ADD COLUMN entregable VARCHAR(255);
 ALTER TABLE hitos_kilometricos ADD COLUMN entregable VARCHAR(255);
 
--- CreaciÛn de tabla para SeÒales Reguladoras (Faltante)
+-- Creaci√≥n de tabla para Se√±ales Reguladoras (Faltante)
 CREATE TABLE IF NOT EXISTS senales_reguladoras (
     id_senal_reguladora SERIAL PRIMARY KEY,
     id_proyecto INTEGER REFERENCES proyectos(id) ON DELETE CASCADE,
@@ -804,7 +804,7 @@ CREATE TABLE IF NOT EXISTS senales_reguladoras (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- Fix para endpoint POST /anuncios - EliminaciÛn de campo duracion_horas
+-- Fix para endpoint POST /anuncios - Eliminaci√≥n de campo duracion_horas
 INSERT INTO anuncios (titulo, contenido, fecha_inicio, fecha_fin, usuario_id, creador_id, archivo_url)
 VALUES (, , , , , , )
 RETURNING *;
@@ -1079,7 +1079,7 @@ CREATE TABLE IF NOT EXISTS geologia_capas (
 
 -- GEOLOGIA: Agregar columna geojson_data para shapefiles convertidos
 ALTER TABLE geologia_capas ADD COLUMN IF NOT EXISTS geojson_data JSONB;
-- -   A c t u a l i z a c i Û n   d e   g e o l o g i a _ m u e s t r a s 
+- -   A c t u a l i z a c i √≥ n   d e   g e o l o g i a _ m u e s t r a s 
  A L T E R   T A B L E   g e o l o g i a _ m u e s t r a s   R E N A M E   C O L U M N   t i p o   T O   t i p o _ r o c a ; 
  A L T E R   T A B L E   g e o l o g i a _ m u e s t r a s   R E N A M E   C O L U M N   p r o f u n d i d a d   T O   f o r m a c i o n _ l i t o l o g i c a ; 
  A L T E R   T A B L E   g e o l o g i a _ m u e s t r a s   A L T E R   C O L U M N   f o r m a c i o n _ l i t o l o g i c a   T Y P E   V A R C H A R ( 1 5 0 ) ;  
@@ -1129,7 +1129,7 @@ VALUES (24, 'trafico', 'https://6ytk0cgnuwntlh3t.public.blob.vercel-storage.com/
 INSERT INTO proyectos_secciones_kml (id_proyecto, seccion, kml_url)
 VALUES (24, 'geologia', 'https://6ytk0cgnuwntlh3t.public.blob.vercel-storage.com/tramoinv/1764685078654_tramofinalinvvial.kml');
 
--- [PANEL FOTOGRAFICO] Tabla para registro de fotos georeferenciadas extraÌdas de KMZ
+-- [PANEL FOTOGRAFICO] Tabla para registro de fotos georeferenciadas extra√≠das de KMZ
 CREATE TABLE IF NOT EXISTS geologia_fotos_panel (
     id SERIAL PRIMARY KEY,
     proyecto_id INTEGER NOT NULL REFERENCES proyectos(id) ON DELETE CASCADE,
@@ -1149,11 +1149,11 @@ CREATE TABLE IF NOT EXISTS geologia_fotos_panel (
 -- 2. Eliminar la restricci√≥n (el nombre est√°ndar suele ser geologia_capas_proyecto_id_tab_name_key):
 ALTER TABLE geologia_capas DROP CONSTRAINT IF EXISTS geologia_capas_proyecto_id_tab_name_key;
 [ M O D U L O  
- G E O L O G Õ A ]  
+ G E O L O G √ç A ]  
  R e n o m b r a r  
  u n a  
  c a p a  
- e s p e c Ì f i c a  
+ e s p e c √≠ f i c a  
  U s o :  
  C a m b i a  
  N u e v o   N o m b r e  
@@ -1179,7 +1179,7 @@ ALTER TABLE geologia_capas DROP CONSTRAINT IF EXISTS geologia_capas_proyecto_id_
  -- Agregar columna drive_url a la tabla geologia_capas si no existe
 ALTER TABLE geologia_capas ADD COLUMN IF NOT EXISTS drive_url TEXT;
 
--- Ejemplo para actualizar el link de la carpeta de Geotecnia para un proyecto especÌfico
+-- Ejemplo para actualizar el link de la carpeta de Geotecnia para un proyecto espec√≠fico
 -- Reemplazar 'LINK_AQUI' por la URL de Google Drive y :proyecto_id por el ID real
 UPDATE geologia_capas 
 SET drive_url = 'LINK_AQUI' 
@@ -1187,7 +1187,7 @@ WHERE proyecto_id = :proyecto_id AND tab_name = 'GEOTECNIA';
 
 -- Agregar opcion 'Disenos de Ingenieria' como item de primer nivel en navbar
 INSERT INTO navbar_options (nombre, link, descripcion, icono)
-VALUES ('DiseÒos de IngenierÌa', 'disenos_ingenieria', 'MÛdulo de diseÒos de ingenierÌa con sub-opciones', 'fas fa-drafting-compass')
+VALUES ('Dise√±os de Ingenier√≠a', 'disenos_ingenieria', 'M√≥dulo de dise√±os de ingenier√≠a con sub-opciones', 'fas fa-drafting-compass')
 ON CONFLICT (link) DO NOTHING;
 
 -- Fase 3: Inventario
@@ -1203,7 +1203,7 @@ CREATE TABLE productos (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW())
 );
 
--- Fase 3: Inventario (Actualizado para FerreterÌa)
+-- Fase 3: Inventario (Actualizado para Ferreter√≠a)
 CREATE TABLE productos (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   codigo TEXT UNIQUE,
@@ -1287,7 +1287,7 @@ CREATE TABLE configuracion (
   banco2_cci text,
   logo_url text
 );
-INSERT INTO configuracion (id, empresa_nombre, empresa_ruc, empresa_direccion) VALUES (1, 'IMPORTACIONES PROGRESUR E.I.R.L', '20609208342', 'ProlongaciÛn Av. de la Cultura 1975 San Sebasti·n - Cusco');
+INSERT INTO configuracion (id, empresa_nombre, empresa_ruc, empresa_direccion) VALUES (1, 'IMPORTACIONES PROGRESUR E.I.R.L', '20609208342', 'Prolongaci√≥n Av. de la Cultura 1975 San Sebasti√°n - Cusco');
 
 
 -- Progresur Web: Seguridad RLS
@@ -1311,7 +1311,7 @@ WHERE provider = 'cinehdplus'
   AND url LIKE '%/ver-pelicula/%' 
   AND url NOT LIKE '%.html';
 
--- Consulta para ver quÈ pelÌculas de CineHDPlus tienen la URL incorrecta
+-- Consulta para ver qu√© pel√≠culas de CineHDPlus tienen la URL incorrecta
 SELECT id, title, slug, url, provider
 FROM movies
 WHERE provider = 'cinehdplus' 
@@ -1782,3 +1782,18 @@ SELECT codigo, config_key, descripcion FROM tipo_ensayo ORDER BY codigo;
 -- Estado: PENDIENTE de ejecutar en pgAdmin (Fly suspendido bloquea SSH).
 -- Verificaci√≥n esperada al final: 9 tipos de ensayo (codigo 1-9).
 -- ============================================================
+
+-- 2026-10-05 10:13 America/Lima - Referencia Proctor ABC por estrato, no ejecutada.
+SELECT ens.id, ens.resultado
+FROM ensayos ens JOIN tipo_ensayo te ON te.id = ens.tipo_ensayo
+WHERE ens.estrato_id = $1 AND te.config_key = 'granulometria'
+ORDER BY ens.fecha DESC NULLS LAST, ens.id DESC;
+
+-- 2026-10-05 10:13 America/Lima - Entregable calicata, no ejecutada.
+SELECT ens.id, ens.estrato_id, ens.codigo_ensayo, ens.nombre_ensayo, ens.fecha, ens.estado,
+       ens.datos_formulario, ens.resultado, te.descripcion AS tipo_ensayo_descripcion,
+       te.config_key, te.config_tabla, te.results_config, te.config_graficos
+FROM ensayos ens JOIN estratos est ON est.id = ens.estrato_id
+LEFT JOIN tipo_ensayo te ON te.id = ens.tipo_ensayo
+WHERE est.parent_type = 'progresiva' AND est.parent_id = $1
+ORDER BY est.orden, ens.fecha DESC NULLS LAST, ens.id DESC LIMIT 201;

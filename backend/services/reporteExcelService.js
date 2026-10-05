@@ -21,6 +21,8 @@ const PLANTILLAS = {
     gravedad_especifica: "informe_gravedad_especifica.xlsm",
     equivalente_arena: "informe_equivalente_arena.xlsm",
     abrasion: "informe_abrasion.xlsm",
+    cono_arena: "informe_cono_arena.xlsm",
+    lwd: "informe_lwd.xlsm",
 };
 
 const NOMBRE_TIPO = {
@@ -31,6 +33,8 @@ const NOMBRE_TIPO = {
     gravedad_especifica: "Gravedad_Especifica",
     equivalente_arena: "Equivalente_Arena",
     abrasion: "Abrasion_Angeles",
+    cono_arena: "Cono_Arena",
+    lwd: "LWD",
 };
 
 const SCRIPT_PY = path.join(__dirname, "..", "python_worker", "excel_reporte.py");

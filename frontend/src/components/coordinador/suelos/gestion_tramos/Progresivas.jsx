@@ -2192,6 +2192,9 @@ const Progresivas = () => {
                           </div>
                         </td>
                         <td className="actions-cell">
+                          <button className="manage-btn" onClick={(e) => { e.stopPropagation(); navigate(`/coordinador/suelos/calicatas/${p.id}/entregable`); }}>
+                            Informe completo
+                          </button>
                           <button className="manage-btn" onClick={(e) => { e.stopPropagation(); handleManageProgresiva(p); }}>
                             <ManageIcon /> Gestionar
                           </button>

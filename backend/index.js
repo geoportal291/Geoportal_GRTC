@@ -3267,6 +3267,32 @@ app.get('/debug/anuncios', async (req, res) => {
 
 // --- Rutas de Imágenes de Progresivas ---
 
+app.get('/api/progresivas/:id/entregable-suelos/excel', authenticateToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    let archivo;
+    try {
+        archivo = await require('./services/entregableSuelosService').generarExcel(req.params.id, req.user);
+        res.download(archivo.ruta, archivo.nombre, (err) => {
+            archivo.limpiar().catch((cleanupErr) => console.error('[entregable-excel cleanup]', cleanupErr.message));
+            if (err && !res.headersSent) res.status(500).json({ error: 'No se pudo descargar el Excel' });
+        });
+    } catch (err) {
+        console.error('[entregable-excel]', err.message);
+        res.status(err.status || 500).json({ error: err.status ? err.message : 'No se pudo generar el Excel de calicata' });
+    }
+});
+
+app.get('/api/progresivas/:id/entregable-suelos', authenticateToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+        const entregable = await require('./services/entregableSuelosService').getEntregable(req.params.id, req.user);
+        res.json(entregable);
+    } catch (err) {
+        console.error('[entregable-suelos]', err.message);
+        res.status(err.status || 500).json({ error: err.status ? err.message : 'No se pudo generar el entregable de suelos' });
+    }
+});
+
 app.get('/api/progresivas/:id/imagenes', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;

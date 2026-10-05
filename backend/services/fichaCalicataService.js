@@ -20,6 +20,7 @@ const clasificacionSueloService = require('./clasificacionSueloService');
 const SCRIPT_PY = path.join(__dirname, '..', 'python_worker', 'ficha_calicata_excel.py');
 
 function num(v) {
+    if (v === null || v === undefined || v === '') return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
 }
@@ -122,7 +123,7 @@ async function getFicha(estratoId) {
             progresiva_nombre: e.progresiva_nombre || '',
             estrato: `E-${e.orden ?? ''}`.trim(),
             estrato_nombre: e.nombre || '',
-            profundidad: `${num(e.cota_inicial) ?? 0} - ${num(e.cota_final) ?? 0} m`,
+            profundidad: `${num(e.cota_inicial) ?? '—'} - ${num(e.cota_final) ?? '—'} m`,
             lado: e.lado === 'I' ? 'Izquierda' : e.lado === 'D' ? 'Derecha' : (e.lado || ''),
             coordenada_este: num(e.coordenada_este),
             coordenada_norte: num(e.coordenada_norte),

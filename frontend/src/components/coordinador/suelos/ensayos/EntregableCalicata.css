@@ -1,0 +1,20 @@
+.entregable-calicata { max-width: 1000px; margin: 24px auto; padding: 24px; background: white; color: #172b3a; }
+.entregable-toolbar { padding: 16px; background: #eef5f9; margin-bottom: 24px; }
+.entregable-toolbar button { margin-right: 12px; padding: 8px 16px; }
+.entregable-calicata table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+.entregable-calicata th, .entregable-calicata td { border: 1px solid #b5c4ce; padding: 8px; text-align: left; }
+.entregable-estrato, .entregable-ensayo { margin-top: 24px; }
+.entregable-fotos figure { break-inside: avoid; margin: 16px 0; }
+.entregable-fotos img { max-width: 100%; max-height: 460px; object-fit: contain; }
+.entregable-calicata .chart-container-print { height: 300px !important; }
+@media print {
+  @page { size: A4; margin: 15mm; }
+  .entregable-toolbar { display: none; }
+  .entregable-calicata { margin: 0; padding: 0; max-width: none; }
+  .entregable-estrato { break-before: page; }
+  .entregable-ensayo h3 { break-after: avoid; }
+  .entregable-calicata .card, .entregable-calicata canvas { break-inside: avoid; }
+  .entregable-calicata canvas { max-width: 100% !important; }
+  .entregable-calicata .canvas-print-target { display: none !important; }
+  .entregable-calicata .img-print-source { display: block !important; }
+}

@@ -43,6 +43,8 @@ def celda(ws, fila, col, valor=None, font=F_CELDA, fill=None, borde=True,
     cel = ws.cell(row=fila, column=col)
     if valor is not None:
         cel.value = valor
+        if isinstance(valor, str):
+            cel.data_type = 's'
     cel.font = font
     if fill:
         cel.fill = PatternFill("solid", fgColor=fill)
@@ -68,6 +70,8 @@ def par(ws, fila, col, etiqueta, valor, formato=None, ancho_val=1):
     celda(ws, fila, col + ancho_val, fill=RESULT_FILL)
     v = ws.cell(row=fila, column=col + ancho_val)
     v.value = SIN_DATO if valor is None or valor == "" else valor
+    if isinstance(v.value, str):
+        v.data_type = 's'
     v.font = F_VAL
     if formato and isinstance(valor, (int, float)):
         v.number_format = formato
@@ -154,6 +158,8 @@ def construir(payload, ws):
         celda(ws, fila, 3, fill=fill)
         v = ws.cell(row=fila, column=2)
         v.value = SIN_DATO if valor is None else valor
+        if isinstance(v.value, str):
+            v.data_type = 's'
         v.font = font
         if formato and isinstance(valor, (int, float)):
             v.number_format = formato

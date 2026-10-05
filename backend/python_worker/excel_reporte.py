@@ -94,6 +94,9 @@ def main():
             continue
         celda = ws[celda_ref]
         celda.value = a_valor(val, tipo or "texto")
+        # Los datos provenientes del formulario no son fórmulas de la plantilla.
+        if isinstance(celda.value, str):
+            celda.data_type = 's'
         if formato:
             celda.number_format = formato
         escritos += 1
