@@ -223,7 +223,8 @@ async function resolveLandXmlObjStorage({
 
 const whitelist = [
     'http://localhost:3000',
-    'https://geoportal-frontend-setiembre-cied-ei86.fly.dev'
+    'https://geoportal-frontend-setiembre-cied-ei86.fly.dev',
+    'https://geoportal-frontend-octubre-0b2x.fly.dev'
 ];
 
 const corsOptions = {
