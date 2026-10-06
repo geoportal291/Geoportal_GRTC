@@ -1819,6 +1819,24 @@ SELECT ens.id, ens.tipo_ensayo, ens.datos_formulario AS datos_ensayo,
  WHERE t.proyecto_id=$1 AND ($2::integer IS NULL OR t.id=$2) AND ens.id>$3
  ORDER BY ens.id LIMIT 25;
 
+-- 2026-10-06 09:32 America/Lima - Maestro MTC: paginado ensayos con fecha para seleccionar último ensayo por muestra; no ejecutada.
+SELECT ens.id, ens.tipo_ensayo, ens.datos_formulario AS datos_ensayo,
+ ens.resultado, ens.codigo_ensayo, ens.nombre_ensayo, ens.fecha, ens.estado, te.config_key,
+ row_to_json(est) AS estrato,
+ json_build_object('id',COALESCE(p.id,can.id,fa.id),'codigo',COALESCE(p.codigo,can.nombre,fa.nombre),'nombre',COALESCE(p.nombre,can.nombre,fa.nombre),'parent_type',est.parent_type,'descripcion',p.descripcion,
+ 'lado',p.lado,'coordenada_este',p.coordenada_este,'coordenada_norte',p.coordenada_norte,
+ 'fecha_ejecucion',p.fecha_ejecucion) AS calicata,
+ json_build_object('id',COALESCE(t.id,can.tramo_id,fa.tramo_id),'codigo',t.codigo,'nombre',t.nombre) AS tramo
+ FROM ensayos ens JOIN estratos est ON est.id=ens.estrato_id
+ LEFT JOIN progresivas p ON est.parent_type='progresiva' AND est.parent_id=p.id
+ LEFT JOIN progresivas t ON t.id=p.parent_id
+ LEFT JOIN canteras can ON est.parent_type='cantera' AND est.parent_id=can.id
+ LEFT JOIN fuentes_agua_suelos fa ON est.parent_type='fuente_agua' AND est.parent_id=fa.id
+ LEFT JOIN tipo_ensayo te ON te.id=ens.tipo_ensayo
+ WHERE COALESCE(t.proyecto_id,p.proyecto_id,can.id_proyecto,fa.id_proyecto)=$1
+ AND ($2::integer IS NULL OR COALESCE(t.id,can.tramo_id,fa.tramo_id)=$2) AND ens.id>$3
+ ORDER BY ens.id LIMIT 25;
+
 -- 2026-10-05 15:10 America/Lima - Maestro MTC incluye ensayos canteras/fuentes; reemplazo consulta paginada anterior, no ejecutada.
 SELECT ens.id, ens.tipo_ensayo, ens.datos_formulario AS datos_ensayo,
  ens.resultado, ens.codigo_ensayo, ens.nombre_ensayo, ens.estado, te.config_key,
@@ -1843,3 +1861,21 @@ SELECT te.config_key, te.nombre, COUNT(*) OVER (PARTITION BY te.config_key) AS t
 FROM ensayos e JOIN tipo_ensayo te ON te.id = e.tipo_ensayo
 WHERE e.id IN (SELECT MIN(id) FROM ensayos GROUP BY tipo_ensayo)
 ORDER BY te.config_key;
+
+-- 2026-10-06 09:32 America/Lima - Registro final SQL maestro con fechas, calicatas/canteras/fuentes y paginado; no ejecutada.
+SELECT ens.id, ens.tipo_ensayo, ens.datos_formulario AS datos_ensayo,
+ ens.resultado, ens.codigo_ensayo, ens.nombre_ensayo, ens.fecha, ens.estado, te.config_key,
+ row_to_json(est) AS estrato,
+ json_build_object('id',COALESCE(p.id,can.id,fa.id),'codigo',COALESCE(p.codigo,can.nombre,fa.nombre),'nombre',COALESCE(p.nombre,can.nombre,fa.nombre),'parent_type',est.parent_type,'descripcion',p.descripcion,
+ 'lado',p.lado,'coordenada_este',p.coordenada_este,'coordenada_norte',p.coordenada_norte,
+ 'fecha_ejecucion',p.fecha_ejecucion) AS calicata,
+ json_build_object('id',COALESCE(t.id,can.tramo_id,fa.tramo_id),'codigo',t.codigo,'nombre',t.nombre) AS tramo
+ FROM ensayos ens JOIN estratos est ON est.id=ens.estrato_id
+ LEFT JOIN progresivas p ON est.parent_type='progresiva' AND est.parent_id=p.id
+ LEFT JOIN progresivas t ON t.id=p.parent_id
+ LEFT JOIN canteras can ON est.parent_type='cantera' AND est.parent_id=can.id
+ LEFT JOIN fuentes_agua_suelos fa ON est.parent_type='fuente_agua' AND est.parent_id=fa.id
+ LEFT JOIN tipo_ensayo te ON te.id=ens.tipo_ensayo
+ WHERE COALESCE(t.proyecto_id,p.proyecto_id,can.id_proyecto,fa.id_proyecto)=$1
+ AND ($2::integer IS NULL OR COALESCE(t.id,can.tramo_id,fa.tramo_id)=$2) AND ens.id>$3
+ ORDER BY ens.id LIMIT 25;

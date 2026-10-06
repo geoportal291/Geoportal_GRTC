@@ -239,6 +239,7 @@ const corsOptions = {
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD'],
     credentials: true,
+    exposedHeaders: ['Content-Disposition', 'X-Maestro-Resumen'],
 };
 
 const app = express();
@@ -3275,6 +3276,12 @@ app.get('/api/proyectos/:proyectoId/entregable-suelos/maestro-excel', authentica
         const archivo = await require('./services/maestroSuelosService').generarMaestro(
             req.params.proyectoId, req.query.tramoId ?? null, req.user, controller.signal);
         if (controller.signal.aborted) { await archivo.limpiar(); return; }
+        const reporte = archivo.reporte;
+        const resumen = { calicatas: reporte.calicatas, ensayos: reporte.ensayos,
+            total_avisos: reporte.total_avisos ?? reporte.avisos.length,
+            omitidos: reporte.omitidos, tipos_pendientes: (reporte.tipos_pendientes || []).slice(0, 12),
+            avisos: reporte.avisos.slice(0, 8).map((aviso) => String(aviso).slice(0, 180)) };
+        res.setHeader('X-Maestro-Resumen', Buffer.from(JSON.stringify(resumen), 'utf8').toString('base64'));
         res.download(archivo.ruta, archivo.nombre, (err) => {
             archivo.limpiar().catch((cleanupErr) => console.error('[maestro cleanup]', cleanupErr.message));
             if (err && !res.headersSent) res.status(500).json({ error: 'No se pudo descargar el maestro' });

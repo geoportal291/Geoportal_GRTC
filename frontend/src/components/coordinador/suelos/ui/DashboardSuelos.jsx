@@ -25,6 +25,7 @@ import ProgresivaImageGalleryModal from '../gestion_tramos/ProgresivaImageGaller
 import { toLatLon } from 'utm';
 import { calcularResultados } from '../ensayos/ensayos.calculos.js';
 import VisorGraficos from '../ensayos/secciones/VisorGraficos';
+import MaestroDescarga from '../ensayos/MaestroDescarga';
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement, PointElement, LineElement, Title);
 
@@ -716,6 +717,7 @@ export default function DashboardSuelos({ isExternalView, onBackToSelection }) {
 
   const content = (
     <main className="dashboard-premium-container" style={isExternalView ? { position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', padding: 0, margin: 0, overflow: 'hidden', zIndex: 9999999, background: '#0f172a' } : {}}>
+      {!isExternalView && <MaestroDescarga />}
       <section className="map-section-premium" style={isExternalView ? { height: '100%', borderRadius: 0, border: 'none' } : {}}>
         <div style={{ flex: 1, position: 'relative' }}>
           {isExternalView && (

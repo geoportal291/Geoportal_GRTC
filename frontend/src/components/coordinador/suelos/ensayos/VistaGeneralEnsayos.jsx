@@ -9,6 +9,7 @@ import EnsayoDetalleModal from "./EnsayoDetalleModal";
 import { getEnsayoCompletionStatus } from "./ensayos.estado.js";
 import { calcularResultados } from "./ensayos.calculos";
 import VisorGraficos from "./secciones/VisorGraficos.jsx";
+import MaestroDescarga from "./MaestroDescarga";
 import "./VistaGeneralEnsayos.css";
 import "./ResultadosBrevesModal.css";
 import "./ensayos.css";
@@ -503,7 +504,6 @@ const VistaGeneralEnsayos = ({ setLastTramoId }) => {
   const [isImportModalOpen, setImportModalOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [generandoMaestro, setGenerandoMaestro] = useState(false);
   const [importErrors, setImportErrors] = useState([]);
   const [showConfirmationModal, setShowConfirmationModal] = useState(false);
   const [importSummary, setImportSummary] = useState(null);
@@ -852,53 +852,6 @@ const VistaGeneralEnsayos = ({ setLastTramoId }) => {
     }
   };
 
-  const handleDescargarMaestro = async () => {
-    if (!selectedProjectId) {
-      alertify.error("No se identificó el proyecto del tramo actual.");
-      return;
-    }
-    setGenerandoMaestro(true);
-    try {
-      const params = tramoId ? `?tramoId=${tramoId}` : "";
-      const resp = await axios.get(
-        `${API_URL}/api/proyectos/${selectedProjectId}/entregable-suelos/maestro-excel${params}`,
-        { headers: getAuthHeaders(), responseType: "blob" },
-      );
-      let nombre = "Maestro_MTC.xlsx";
-      const disposicion = resp.headers?.["content-disposition"];
-      if (disposicion) {
-        const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposicion);
-        const simple = /filename="?([^";]+)"?/i.exec(disposicion);
-        if (utf8) nombre = decodeURIComponent(utf8[1]);
-        else if (simple) nombre = simple[1];
-      }
-      const url = window.URL.createObjectURL(new Blob([resp.data]));
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", nombre);
-      link.click();
-      window.URL.revokeObjectURL(url);
-      alertify.success("Maestro MTC generado.");
-    } catch (err) {
-      let mensaje =
-        err.response?.status === 429
-          ? "Ya se está generando un maestro. Espera a que termine."
-          : err.response?.status === 504
-            ? "La generación excedió el tiempo. Prueba con un tramo menor."
-            : "No se pudo generar el maestro.";
-      if (err.response?.data instanceof Blob) {
-        try {
-          mensaje = JSON.parse(await err.response.data.text()).error || mensaje;
-        } catch (_) {
-          /* mantener mensaje legible */
-        }
-      }
-      alertify.error(mensaje);
-    } finally {
-      setGenerandoMaestro(false);
-    }
-  };
-
   const handleShowResults = (ev, assay) => {
     ev.stopPropagation();
     setSelectedAssayForResults(assay);
@@ -993,21 +946,7 @@ const VistaGeneralEnsayos = ({ setLastTramoId }) => {
             <i className="fas fa-file-excel"></i>
             <span className="btn-text">Exportar Todo</span>
           </button>
-          <button
-            className="btn-main-action export btn-expandable-premium"
-            onClick={handleDescargarMaestro}
-            disabled={generandoMaestro || !selectedProjectId}
-            title={
-              selectedProjectId
-                ? "Genera el maestro Excel MTC del tramo actual con las fórmulas originales del laboratorio (puede tardar unos minutos)"
-                : "Requiere proyecto seleccionado"
-            }
-          >
-            <i className={`fas ${generandoMaestro ? "fa-sync fa-spin" : "fa-book"}`}></i>
-            <span className="btn-text">
-              {generandoMaestro ? "Generando maestro…" : "Maestro MTC"}
-            </span>
-          </button>
+          <MaestroDescarga tramoId={tramoId} />
           <button
             className="btn-main-action recalc btn-expandable-premium"
             onClick={handleRecalcularResultados}

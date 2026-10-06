@@ -17,7 +17,7 @@ const CALICATAS_SQL = `SELECT p.id, p.codigo, p.nombre, p.descripcion, p.lado, p
  WHERE t.proyecto_id=$1 AND ($2::integer IS NULL OR t.id=$2) AND p.id>$3
  ORDER BY p.id LIMIT 25`;
 const ENSAYOS_SQL = `SELECT ens.id, ens.tipo_ensayo, ens.datos_formulario AS datos_ensayo,
- ens.resultado, ens.codigo_ensayo, ens.nombre_ensayo, ens.estado, te.config_key,
+ ens.resultado, ens.codigo_ensayo, ens.nombre_ensayo, ens.fecha, ens.estado, te.config_key,
  row_to_json(est) AS estrato,
  json_build_object('id',COALESCE(p.id,can.id,fa.id),'codigo',COALESCE(p.codigo,can.nombre,fa.nombre),'nombre',COALESCE(p.nombre,can.nombre,fa.nombre),'parent_type',est.parent_type,'descripcion',p.descripcion,
  'lado',p.lado,'coordenada_este',p.coordenada_este,'coordenada_norte',p.coordenada_norte,
@@ -89,12 +89,13 @@ async function generarMaestro(proyectoId, tramoId, usuario, signal) {
     stream.end();
     await finished;
     checkAbort();
+    let reporte;
     await new Promise((resolve, reject) => {
       worker = spawn(process.env.PYTHON_EXE || process.env.PYTHON_BIN || (process.platform === 'win32' ? 'python' : 'python3'),
         [path.join(__dirname, '..', 'python_worker', 'excel_maestro.py'), '--payload', payload, '--output', output], { windowsHide: true });
-      let errorText = '', expired = false;
+      let errorText = '', outputText = '', expired = false;
       const timer = setTimeout(() => { expired = true; worker.kill(); }, 180000);
-      worker.stdout.resume();
+      worker.stdout.on('data', (chunk) => { outputText = (outputText + chunk.toString()).slice(-65536); });
       worker.stderr.on('data', (chunk) => { errorText = (errorText + chunk.toString()).slice(-3000); });
       worker.on('error', (err) => { clearTimeout(timer); reject(err); });
       worker.on('close', (code) => {
@@ -102,6 +103,10 @@ async function generarMaestro(proyectoId, tramoId, usuario, signal) {
         if (signal?.aborted) return reject(fallo(499, 'Descarga cancelada'));
         if (expired) return reject(fallo(504, 'La generación excedió tres minutos'));
         if (code !== 0) return reject(Object.assign(fallo(422, 'No se pudo generar el maestro con los datos seleccionados'), { detail: errorText }));
+        try {
+          reporte = JSON.parse(outputText.trim().split(/\r?\n/).pop());
+          if (reporte.ok !== true || !Array.isArray(reporte.avisos)) throw new Error('Resumen inválido');
+        } catch (err) { return reject(fallo(502, 'El generador no devolvió un resumen verificable')); }
         resolve();
       });
       if (signal?.aborted) worker.kill();
@@ -110,7 +115,7 @@ async function generarMaestro(proyectoId, tramoId, usuario, signal) {
     if (!stat.size || stat.size > 100 * 1024 * 1024) throw fallo(413, 'El archivo generado supera el tamaño permitido');
     entregado = true;
     let cleaned = false;
-    return { ruta: output, nombre: `Maestro_MTC_Proyecto_${proyectoId}${tramoId == null ? '' : `_Tramo_${tramoId}`}.xlsm`,
+    return { ruta: output, reporte, nombre: `Maestro_MTC_Proyecto_${proyectoId}${tramoId == null ? '' : `_Tramo_${tramoId}`}.xlsm`,
       limpiar: async () => {
         if (cleaned) return;
         cleaned = true;
