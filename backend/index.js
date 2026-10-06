@@ -1,4 +1,9 @@
 // index.js
+require('dotenv').config();
+if (!process.env.ACCESS_TOKEN_SECRET || !process.env.ACCESS_TOKEN_SECRET.trim()) {
+    throw new Error('Configuración requerida: ACCESS_TOKEN_SECRET no está definido. Configure el secreto JWT del backend antes de iniciar.');
+}
+
 process.on('uncaughtException', (err) => {
     console.error('UNCAUGHT EXCEPTION:', err.message, err.stack);
     process.exit(1);
@@ -68,7 +73,6 @@ const { uploadFileToNAS, deleteFileFromNAS } = require('./services/nasStorageSer
 const storageService = require('./services/storageService');
 
 console.log('DEBUG: Servidor backend iniciando...');
-require('dotenv').config();
 const emailService = require('./services/emailService');
 
 function simplifyObjContent(objContent, maxFaces = 120000) {

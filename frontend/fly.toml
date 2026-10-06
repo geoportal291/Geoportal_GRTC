@@ -1,9 +1,9 @@
-# App real en Fly: geoportal-frontend-setiembre-cied (renombrado desde julio; el tomo viejo apuntaba a una app eliminada)
+# App vigente de frontend Geoportal GRTC (octubre).
 #
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 #
 
-app = 'geoportal-frontend-setiembre-cied-ei86'
+app = 'geoportal-frontend-octubre-0b2x'
 primary_region = 'gru'
 
 [build]

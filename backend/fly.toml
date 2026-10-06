@@ -1,9 +1,9 @@
-# fly.toml app configuration file generated for geoportal-backend-setiembre--cied on 2026-09-07T09:46:22-05:00
+# App vigente de backend Geoportal GRTC (octubre).
 #
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 #
 
-app = 'geoportal-backend-setiembre--cied-ei86'
+app = 'geoportal-backend-octubre-0b2x'
 primary_region = 'gru'
 
 [http_service]
