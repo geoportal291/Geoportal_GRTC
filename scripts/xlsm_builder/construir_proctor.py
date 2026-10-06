@@ -242,8 +242,73 @@ def construir():
     cel.alignment = AL_CENTRO
     ws.row_dimensions[f_och + 1].height = 6
 
+    # ------------------------------------- procedimiento según gradación
+    # Réplica con fórmulas vivas de proctorABC.js (MTC E 115 §§2.2/2.3):
+    # sin datos muestra la falta de información, nunca asume un método.
+    f_proc = f_och + 2
+    banda(ws, f_proc, 1, 9, "PROCEDIMIENTO SEGÚN GRADACIÓN - MTC E 115 (2.2 / 2.3)")
+    r1 = f_proc + 1
+    par_ficha(ws, r1, 1, "Ret. acum. Nº 4 (%):")
+    par_ficha(ws, r1, 4, "Ret. acum. 3/8\" (%):")
+    par_ficha(ws, r1, 7, "Ret. acum. 3/4\" (%):")
+    mapa += [
+        ("datos.general_fields.retenido_n4", f"C{r1}", "numero", "0.00"),
+        ("datos.general_fields.retenido_3_8", f"E{r1}", "numero", "0.00"),
+        ("datos.general_fields.retenido_3_4", f"G{r1}", "numero", "0.00"),
+    ]
+    r2 = r1 + 1
+    par_ficha(ws, r2, 1, "Método especificado:")
+    par_ficha(ws, r2, 4, "Método aplicado:")
+    par_ficha(ws, r2, 7, "N° capas:")
+    mapa.append(("datos.general_fields.metodo_especificado", f"C{r2}", "texto", None))
+    r3 = r2 + 1
+    par_ficha(ws, r3, 1, "Golpes/capa:")
+    par_ficha(ws, r3, 4, "Diám. nominal (mm):")
+    par_ficha(ws, r3, 7, "Tamiz de preparación (mm):")
+    ws[f"K{r2}"] = f'=UPPER(TRIM(IF(C{r2}="","AUTOMATICO",C{r2})))'
+    ws[f"L{r2}"] = (f'=IF(COUNT(C{r1},E{r1},G{r1})<3,'
+                    f'"Se requieren retenidos válidos en Nº 4, 3/8 y 3/4.",'
+                    f'IF(OR(G{r1}>E{r1},E{r1}>C{r1}),'
+                    f'"Los retenidos acumulados no son coherentes con el orden de los tamices.",'
+                    f'IF(G{r1}>30,'
+                    f'"Fuera del alcance de MTC E 115: retenido en 3/4 superior al 30%.",'
+                    f'IF(G{r1}=30,'
+                    f'"Retenido 3/4 igual a 30%: revisar la especificación antes de asignar el método.",'
+                    f'IF(AND(K{r2}<>"A",K{r2}<>"B",K{r2}<>"C",K{r2}<>"AUTOMATICO",K{r2}<>"AUTOMÁTICO"),'
+                    f'"Método especificado no reconocido; conserve y revise el dato original.",'
+                    f'IF(OR(AND(K{r2}="A",C{r1}>20),AND(K{r2}="B",E{r1}>20)),'
+                    f'"El método especificado no cumple la gradación requerida por MTC E 115.",'
+                    f'IF(OR(K{r2}="AUTOMATICO",K{r2}="AUTOMÁTICO"),'
+                    f'"Método recomendado por gradación; prevalece la especificación del material.",'
+                    f'"Método especificado compatible con la gradación.")))))))')
+    ws[f"M{r2}"] = (f'=IF(OR(L{r2}="Método recomendado por gradación; prevalece la '
+                    f'especificación del material.",L{r2}="Método especificado compatible '
+                    f'con la gradación."),'
+                    f'IF(OR(K{r2}="AUTOMATICO",K{r2}="AUTOMÁTICO"),'
+                    f'IF(C{r1}<=20,"A",IF(E{r1}<=20,"B","C")),K{r2}),"")')
+    ws[f"E{r2}"] = f"=M{r2}"
+    ws[f"G{r2}"] = f'=IF(M{r2}="","",5)'
+    ws[f"C{r3}"] = f'=IF(M{r2}="","",IF(M{r2}="C",56,25))'
+    ws[f"E{r3}"] = f'=IF(M{r2}="","",IF(M{r2}="C",152.4,101.6))'
+    ws[f"G{r3}"] = f'=IF(M{r2}="","",IF(M{r2}="A",4.75,IF(M{r2}="B",9.5,19)))'
+    for celda_calc in (f"E{r2}", f"G{r2}", f"C{r3}", f"E{r3}", f"G{r3}"):
+        ws[celda_calc].fill = PatternFill("solid", fgColor=CALC_FILL)
+        ws[celda_calc].font = F_TAB_CALC
+        ws[celda_calc].alignment = AL_CENTRO
+    ws[f"E{r3}"].number_format = "0.0"
+    ws[f"G{r3}"].number_format = "0.00"
+    ws[f"G{r2}"].number_format = "0"
+    ws[f"C{r3}"].number_format = "0"
+    f_aviso = r3 + 1
+    ws.merge_cells(start_row=f_aviso, start_column=2, end_row=f_aviso, end_column=9)
+    ws[f"B{f_aviso}"] = f'=IF(L{r2}="","",L{r2})'
+    ws[f"B{f_aviso}"].font = Font(name="Calibri", size=8, italic=True)
+    for col_oculta in ("K", "L", "M"):
+        ws.column_dimensions[col_oculta].hidden = True
+    ws.row_dimensions[f_aviso + 1].height = 6
+
     # ---------------------------------------------------------------- gráfico
-    f_graf = f_och + 3
+    f_graf = f_aviso + 2
     from openpyxl.worksheet.pagebreak import Break
     ws.row_breaks.append(Break(id=f_graf - 1))
     banda(ws, f_graf, 1, 9, "CURVA DE COMPACTACIÓN")

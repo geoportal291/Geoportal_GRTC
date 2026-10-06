@@ -1,5 +1,6 @@
 /* eslint-disable no-restricted-globals */
 import { create, all } from 'mathjs';
+import { evaluarProctorABC } from './proctorABC';
 
 const math = create(all);
 
@@ -758,7 +759,14 @@ export function calcularResultados(calculationConfig, inputData, tableConfig = n
     }
 
     // Detección: Si la config es un objeto de fórmulas (Estilo Excel), usamos el motor nuevo
-    return runExcelLikeCalculations(calculationConfig, inputData, tableConfig);
+    const resultados = runExcelLikeCalculations(calculationConfig, inputData, tableConfig);
+    if (tableConfig?.procedimiento_proctor_abc === true) {
+        const dato = (key) => inputData?.[`general_fields.${key}`] ?? inputData?.general_fields?.[key];
+        const procedimiento = evaluarProctorABC(dato('retenido_n4'), dato('retenido_3_8'), dato('retenido_3_4'), dato('metodo_especificado'));
+        setNestedValue(resultados, 'results.proctor_abc', procedimiento);
+        setNestedValue(resultados, 'results.metodo_abc', procedimiento.metodo);
+    }
+    return resultados;
 }
 
 // Re-importar funciones para el motor antiguo si es necesario para mathjs

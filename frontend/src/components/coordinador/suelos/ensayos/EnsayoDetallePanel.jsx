@@ -524,7 +524,7 @@ export default function EnsayoDetallePanel({
         }
         const snapshotGuardado = JSON.stringify(formDataObject || {});
         const fuenteProctor = data.proctor_granulometria;
-        const pathsProctor = ["general_fields.retenido_3_8", "general_fields.retenido_3_4"];
+        const pathsProctor = ["general_fields.retenido_n4", "general_fields.retenido_3_8", "general_fields.retenido_3_4"];
         if (fuenteProctor?.estado === "disponible" &&
             pathsProctor.every((path) => !hasValue(getValueAtPath(formDataObject, path))) &&
             pathsProctor.every((path) => typeof fuenteProctor.datos?.[path] === "number" &&
@@ -743,10 +743,10 @@ export default function EnsayoDetallePanel({
   const handleUsarGranulometria = () => {
     const referencia = ensayoDetails?.proctor_granulometria;
     if (referencia?.estado !== "disponible") return;
-    const paths = ["general_fields.retenido_3_8", "general_fields.retenido_3_4"];
+    const paths = ["general_fields.retenido_n4", "general_fields.retenido_3_8", "general_fields.retenido_3_4"];
     if (!paths.every((path) => typeof referencia.datos?.[path] === "number" &&
         Number.isFinite(referencia.datos[path]) && referencia.datos[path] >= 0 && referencia.datos[path] <= 100)) {
-      alertify.error("La granulometría no contiene ambos retenidos válidos.");
+      alertify.error("La granulometría no contiene los tres retenidos válidos.");
       return;
     }
     setFormData((prev) => {
@@ -1234,9 +1234,10 @@ export default function EnsayoDetallePanel({
               <>
                 <p className="mb-2">
                   Ensayo #{ensayoDetails.proctor_granulometria.ensayo_id}: retenido acumulado
+                  Nº 4 {ensayoDetails.proctor_granulometria.datos?.["general_fields.retenido_n4"]}%,
                   3/8″ {ensayoDetails.proctor_granulometria.datos?.["general_fields.retenido_3_8"]}% y
                   3/4″ {ensayoDetails.proctor_granulometria.datos?.["general_fields.retenido_3_4"]}%.
-                  Al aplicar se reemplazan ambos campos del formulario.
+                  Al aplicar se reemplazan los tres campos del formulario.
                   Si estaban vacíos se completan automáticamente; actualiza el ensayo para guardar la referencia.
                 </p>
                 <button type="button" className="btn btn-outline-primary btn-sm" onClick={handleUsarGranulometria}>
@@ -1248,7 +1249,7 @@ export default function EnsayoDetallePanel({
                 {ensayoDetails.proctor_granulometria.estado === "ambigua"
                   ? "Hay varias granulometrías asociadas. Verifica la muestra e ingresa los retenidos correspondientes."
                   : ensayoDetails.proctor_granulometria.estado === "incompleta"
-                    ? "La granulometría asociada aún no tiene ambos retenidos válidos."
+                    ? "La granulometría asociada aún no tiene los tres retenidos válidos."
                     : "No hay una granulometría asociada al estrato. Puedes ingresar los retenidos manualmente."}
               </p>
             )}

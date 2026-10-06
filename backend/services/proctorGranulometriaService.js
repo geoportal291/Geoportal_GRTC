@@ -8,9 +8,9 @@ function porcentaje(valor) {
 function extraerRetenidos(resultado = {}) {
     const tabla = resultado.tables?.granulometria || {};
     const datos = {};
-    for (const [tamiz, campo] of [['t3_8', 'retenido_3_8'], ['t3_4', 'retenido_3_4']]) {
-        const fila = tabla[tamiz] || tabla[tamiz.replace('t', 'malla_')] || {};
-        const alias = tamiz.replace('t', 'malla_');
+    for (const [tamiz, campo] of [['t4', 'retenido_n4'], ['t3_8', 'retenido_3_8'], ['t3_4', 'retenido_3_4']]) {
+        const alias = tamiz === 't4' ? 'malla_04' : tamiz.replace('t', 'malla_');
+        const fila = tabla[tamiz] || tabla[alias] || {};
         const acumulado = porcentaje(fila.acum ?? fila.acum_retenido_porcentaje ?? fila.porcRetAcumulado ?? fila.porc_acum
             ?? resultado[`tables.granulometria.${tamiz}.acum`]
             ?? resultado[`tables.granulometria.${tamiz}.acum_retenido_porcentaje`]
@@ -26,9 +26,9 @@ function extraerRetenidos(resultado = {}) {
 }
 
 function construirReferencia(rows) {
-    const candidatos = rows.filter((row) => Object.keys(extraerRetenidos(row.resultado)).length === 2);
+    const candidatos = rows.filter((row) => Object.keys(extraerRetenidos(row.resultado)).length === 3);
     if (candidatos.length > 1) return { estado: 'ambigua', datos: {}, advertencias: ['Hay varias granulometrías en el estrato. Confirme la muestra antes de asignar los retenidos.'] };
-    if (!candidatos.length) return { estado: rows.length ? 'incompleta' : 'sin_granulometria', datos: {}, advertencias: ['Se necesita una granulometría con resultados válidos en ambos tamices.'] };
+    if (!candidatos.length) return { estado: rows.length ? 'incompleta' : 'sin_granulometria', datos: {}, advertencias: ['Se necesita una granulometría con retenidos válidos en Nº 4, 3/8″ y 3/4″.'] };
     return { estado: 'disponible', ensayo_id: candidatos[0].id, datos: extraerRetenidos(candidatos[0].resultado), advertencias: [] };
 }
 

@@ -298,6 +298,41 @@ def valor_texto_xml(cell,strings):
     return ''.join(cell.itertext())
 
 
+def sanear_variantes_legacy(hojas):
+    """Las formas antiguas son referencias, no lecturas de la selección.
+
+    Se conservan etiquetas, normas, estilos y fórmulas; se borran lecturas
+    y calibraciones literales del proyecto antiguo. Nunca reutilizarlas.
+    """
+    for nombre in ('Cbr (ANILLO)','Cbr(inalterado)','Cbr_A25'):
+        if nombre not in hojas: continue
+        hoja=hojas[nombre]
+        a25=nombre=='Cbr_A25'
+        norm_rows={17,18} if a25 else {16,17}
+        for (col,row),cell in hoja.celdas.items():
+            if hoja.tiene_formula(col,row): continue
+            tipo=cell.get('t')
+            # Cuerpo: masas, moldes, lecturas y expansiones. Las filas de
+            # número de capas/golpes son parámetros normativos, no muestra.
+            input_body=5<=col<=15 and 15<=row<=60 and row not in norm_rows and tipo in (None,'n','e','str')
+            # Tablas a la derecha contienen moldes, discos y calibraciones.
+            # Las etiquetas de texto se mantienen; números no son defaults.
+            calibration=col>=17 and tipo in (None,'n','e','str')
+            disc=23<=col<=24 and 4<=row<=7
+            if input_body or calibration or disc:
+                for child in list(cell): cell.remove(child)
+                cell.attrib.pop('t',None)
+        for ref in ('C4','F4','I4','L4','O4'):
+            hoja.escribir_formula(ref,f'Res!{ref}')
+        for col in (5,9,13):
+            # Identificadores de moldes pueden ser texto en sharedStrings.
+            ref=f'{numero_a_col(col)}{16 if a25 else 15}'
+            cell=hoja.celdas.get(parsear_coord(ref))
+            if cell is not None and not hoja.tiene_formula(*parsear_coord(ref)):
+                for child in list(cell): cell.remove(child)
+                cell.attrib.pop('t',None)
+
+
 def agregar_anexos(zip_entrada,rutas,hojas,ensayos,meta,avisos):
     """Clona hojas nativas del baseline. Imágenes y estilos ya forman parte
     del maestro; sus dibujos se copian con relación propia para cada hoja."""
@@ -306,6 +341,9 @@ def agregar_anexos(zip_entrada,rutas,hojas,ensayos,meta,avisos):
     content=LET.fromstring(zip_entrada.read('[Content_Types].xml'))
     nsct='http://schemas.openxmlformats.org/package/2006/content-types'
     sheets=wb.find(f'{{{NS_MAIN}}}sheets')
+    for sheet in sheets:
+        if sheet.get('name') in ('Cbr (ANILLO)','Cbr(inalterado)','Cbr_A25'):
+            sheet.set('state','hidden')
     next_id=max(int(s.get('sheetId')) for s in sheets)+1
     additions={}
     strings=[]
@@ -478,6 +516,7 @@ def generar(payload_path, plantilla_path, salida_path):
         rutas = ruta_hojas(zip_entrada)
         hojas = {nombre: HojaXML(zip_entrada.read(ruta), nombre)
                  for nombre, ruta in rutas.items()}
+        sanear_variantes_legacy(hojas)
         # La plantilla es limpia, pero también saneamos runtime si se usa una
         # copia ya generada: no mezclar valores de otra selección/proyecto.
         for nombre in ['BD_','BD_t','BD_ENS','GR_DB','LL_DB','HUM_DB','PR_DE_BD','PR_HU_BD','CBR_BD','Ge_DB','Pe_DB',
