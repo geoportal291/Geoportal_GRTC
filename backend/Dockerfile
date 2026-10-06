@@ -51,8 +51,8 @@ RUN pip3 install --no-cache-dir -r python_worker/requirements.txt --break-system
 
 COPY . .
 
-# Make start script executable
-RUN chmod +x start.sh
+# Normalize Windows checkouts before executing the Linux startup script.
+RUN sed -i 's/\r$//' start.sh && chmod +x start.sh
 
 EXPOSE 5000
 
