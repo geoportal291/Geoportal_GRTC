@@ -132,10 +132,12 @@ def main():
         resumen = json.loads(proc.stdout.strip().splitlines()[-1])
         ok(resumen['calicatas'] == 3, '3 calicatas procesadas')
         ok(resumen['ensayos'] == 7, f'7 ensayos de calicata procesados (cantera omitida) — {resumen["ensayos"]}')
-        ok(any('cbr' in a for a in resumen['avisos']), 'CBR reportado como pendiente')
-        ok(any('cono_arena' in a for a in resumen['avisos']), 'cono_arena reportado como pendiente')
+        ok(resumen['integrados'] == 7 and resumen['omitidos'] == 1, 'integrados y omitidos contabilizados')
+        ok(not resumen['tipos_pendientes'], 'familias del fixture integradas')
 
         wb = load_workbook(salida, data_only=False)
+        ok('Cono 507' in wb.sheetnames and 'Avisos Geoportal' in wb.sheetnames,
+           'anexo vivo cono y avisos visibles incluidos')
         tramo = wb['TRAMO']
         ok(tramo['A2'].value == 'CU104', f'TRAMO!A2 prefijo CU104 — {tramo["A2"].value}')
         ok(tramo['C2'].value == 'TRAMO PRUEBA GRTC', 'TRAMO!C2 nombre')

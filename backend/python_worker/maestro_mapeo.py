@@ -12,7 +12,6 @@ Clave universal: código de ensayo de 13 caracteres =
 """
 from datetime import date, datetime
 
-ZONA_UTM_DEFAULT = 18
 MAX_ESTRATOS_POR_CALICATA = 5
 MAX_FILA_ENSAYO = 1000          # filas pre-formateadas del maestro original
 MAX_FILA_CALICATA = 1000
@@ -40,12 +39,12 @@ MALLAS = ['malla_3p', 'malla_2p5', 'malla_2p', 'malla_1p5', 'malla_1p',
 
 
 def prefijo_tramo(tramo):
-    """'CU-104'/'CU104' -> 'CU104'; sin código de carretera -> CU + id%1000."""
+    """Prefijo real exigido por fórmulas de longitud fija del formato MTC."""
     codigo = str((tramo or {}).get('codigo') or '')
     m = re_buscar(codigo)
     if m:
         return 'CU' + m
-    return 'CU' + str((tramo or {}).get('id', 0) % 1000).zfill(3)
+    raise ValueError('El tramo necesita código CU real para construir el índice MTC; no se fabrica a partir de su id.')
 
 
 def re_buscar(codigo):
@@ -104,12 +103,16 @@ MAPEO_ENSAYOS = {
         _serie('LL_DB', 6, 5, 3, 'limite_liquido.m{n}',
                ['golpes', 'codigo', 'tara', 'humedo', 'seco'], base=0)
         + _serie('LL_DB', 21, 4, 2, 'limite_plastico.m{n}',
-                 ['codigo', 'tara', 'humedo', 'seco'], base=0)),
+                 ['codigo', 'tara', 'humedo', 'seco'], base=0)
+        + _serie('HUM_DB',6,4,2,'humedad_natural.{n}',
+                 ['codigo','tara','humedo','seco'],base=1)),
     'humedad': (
         _serie('HUM_DB', 6, 4, 2, 'humedades.m{n}',
                ['codigo', 'peso_capsula', 'capsula_suelo_humedo', 'capsula_suelo_seco'])),
     'proctor': (
-        [_celda('PR_DE_BD', 6, 'general_fields', 'codigo_molde')]
+        [_celda('PR_DE_BD', 6, 'general_fields', 'codigo_molde'),
+         _celda('PR_DE_BD', 15, 'general_fields', 'diametro_cm'),
+         _celda('PR_DE_BD', 16, 'general_fields', 'altura_cm')]
         + _serie('PR_DE_BD', 7, 2, 4, 'datos_ensayo.m{n}',
                  ['masa_molde', 'masa_suelo_humedo_molde'])
         + _serie('PR_HU_BD', 6, 4, 4, 'calculo_humedad.m{n}',
@@ -118,6 +121,37 @@ MAPEO_ENSAYOS = {
     'gravedad_especifica': _serie('Ge_DB', 5, 4, 2, 'picnometros.m{n}',
                                   ['masa_contenedor', 'masa_contenedor_muestra',
                                    'masa_picnometro_agua_muestra', 'temperatura']),
+}
+
+# Índices confirmados por las fórmulas VLOOKUP del F_CBR original (los
+# encabezados CBR_BD contienen coordenadas de una revisión antigua).
+# Cada molde ocupa 23 columnas: geometría, compactación/cápsula, absorción,
+# 5 lecturas de expansión y 9 lecturas de penetración.
+MAPEO_ENSAYOS['cbr'] = []
+for molde, base in [('m1',6),('m2',29),('m3',52)]:
+    campos = [
+        ('datos_molde', 'altura_cm'), ('datos_molde', 'diametro_cm'),
+        ('compactacion', 'peso_molde_muestra_compacta'), ('compactacion','peso_molde'),
+        ('capsulas','codigo_capsula'), ('capsulas','peso_capsula'),
+        ('capsulas','capsula_suelo_humedo'), ('capsulas','capsula_suelo_seco'),
+        ('absorcion','peso_despues_inmersion')]
+    MAPEO_ENSAYOS['cbr'] += [_celda('CBR_BD',base+i,f'{tabla}.{molde}',campo)
+                             for i,(tabla,campo) in enumerate(campos)]
+    MAPEO_ENSAYOS['cbr'] += [_celda('CBR_BD',base+9+i,f'expansion.h{hora}',f'{molde}_mm')
+                             for i,hora in enumerate([0,24,48,72,96])]
+    MAPEO_ENSAYOS['cbr'] += [_celda('CBR_BD',base+14+i,f'penetracion.p{i+1}',f'{molde}_dial')
+                             for i in range(9)]
+    MAPEO_ENSAYOS['cbr'].append(_celda('CBR_BD',75+int(molde[-1])-1,f'datos_molde.{molde}','codigo_molde'))
+MAPEO_ENSAYOS['cbr'] += [_celda('CBR_BD',78+i,'general_fields',key) for i,key in enumerate([
+    'constante_anillo','area_piston_cm2','altura_disco_esp_pulg','carga_patron_01','carga_patron_02'])]
+
+# Hojas de formato completas con fórmulas vivas tomadas de los informes
+# institucionales existentes; se copia una hoja por ensayo al maestro.
+ANEXOS = {
+    'cono_arena': ('_TPL_CONO','informe_cono_arena.xlsm','Cono'),
+    'lwd': ('_TPL_LWD','informe_lwd.xlsm','LWD'),
+    'equivalente_arena': ('_TPL_EA','informe_equivalente_arena.xlsm','EA'),
+    'abrasion': ('_TPL_ABR','informe_abrasion.xlsm','Abrasión'),
 }
 
 # Alias de tablas/campos probados en orden si la ruta principal no existe
@@ -137,12 +171,7 @@ ALIAS_CAMPO = {
 
 # Ensayos sin hoja destino en el maestro original (informe individual aparte)
 PENDIENTES = {
-    'cbr': 'mapeo CBR_BD por celdas del formulario Cbr_FORM pendiente de derivar',
     'cbr_anillo': 'hoja Cbr (ANILLO) sin BD mapeada',
     'cbr_inalterado': 'hoja Cbr(inalterado) sin BD mapeada',
     'proctor_abc': 'variante sin BD propia en el maestro',
-    'cono_arena': 'hojas de campo sin estructura BD en el maestro',
-    'lwd': 'hoja For. Campo LWD sin estructura BD en el maestro',
-    'abrasion': 'hoja Abrasión sin BD mapeada',
-    'equivalente_arena': 'hoja EA sin BD mapeada',
 }

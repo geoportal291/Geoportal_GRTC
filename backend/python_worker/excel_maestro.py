@@ -21,6 +21,9 @@ import re
 import shutil
 import sys
 import zipfile
+import math
+import copy
+import posixpath
 from datetime import datetime
 from pathlib import Path
 
@@ -164,14 +167,34 @@ class HojaXML:
             LET.SubElement(c, f'{{{NS_MAIN}}}v').text = str(valor)
         else:
             texto = str(valor)
-            if texto.startswith('='):
-                return False
             c.set('t', 'inlineStr')
             is_el = LET.SubElement(c, f'{{{NS_MAIN}}}is')
             t = LET.SubElement(is_el, f'{{{NS_MAIN}}}t')
             t.text = texto
             t.tail = None
         return True
+
+    def escribir_formula(self, ref, formula):
+        """Sólo para enlaces/cálculos explícitos del generador, jamás payload."""
+        col,fila=parsear_coord(ref)
+        self.formulas.discard((col,fila))
+        self.escribir(col,fila,'')
+        c=self.celdas[(col,fila)]
+        for child in list(c): c.remove(child)
+        c.attrib.pop('t',None)
+        LET.SubElement(c,f'{{{NS_MAIN}}}f').text=formula.lstrip('=')
+        self.formulas.add((col,fila))
+
+    def limpiar_constantes(self, primera_fila, primera_col=1, ultima_col=None):
+        for (col,fila),cell in self.celdas.items():
+            if fila>=primera_fila and col>=primera_col and (ultima_col is None or col<=ultima_col) and not self.tiene_formula(col,fila):
+                for child in list(cell): cell.remove(child)
+                cell.attrib.pop('t',None)
+
+    def invalidar_cache(self):
+        for key in self.formulas:
+            cell=self.celdas[key]
+            for val in cell.findall('m:v',self.ns): cell.remove(val)
 
     def serializar(self):
         padre = self.sheet_data
@@ -216,7 +239,10 @@ def activar_recalculo(zip_libro, destino, xml_bytes):
 
 def resolver(datos, ruta):
     actual = datos
-    for parte in ruta.split('.'):
+    partes=ruta.split('.')
+    for i,parte in enumerate(partes):
+        if isinstance(actual,dict) and '.'.join(partes[i:]) in actual:
+            return actual['.'.join(partes[i:])]
         if isinstance(actual, dict) and parte in actual:
             actual = actual[parte]
         else:
@@ -224,7 +250,7 @@ def resolver(datos, ruta):
     return actual
 
 
-CAMPOS_TEXTO = re.compile(r'codigo|nro|molde|gradacion|nombre|lado', re.I)
+CAMPOS_TEXTO = re.compile(r'^(codigo.*|capsula_nro|gradacion|nombre|lado)$', re.I)
 
 
 def valor_numerico(val, campo=''):
@@ -233,11 +259,12 @@ def valor_numerico(val, campo=''):
     if isinstance(val, bool) or val is None or val == '':
         return None
     if isinstance(val, (int, float)):
-        return val
+        return val if math.isfinite(val) else None
     if CAMPOS_TEXTO.search(campo or ''):
         return str(val)
     try:
-        return float(str(val).replace(',', '.'))
+        parsed=float(str(val).replace(',', '.'))
+        return parsed if math.isfinite(parsed) else None
     except ValueError:
         return val
 
@@ -264,6 +291,113 @@ def buscar_valor(datos, celda_mapa, avisos, config_key):
     return None
 
 
+def valor_texto_xml(cell,strings):
+    if cell.get('t')=='s':
+        v=cell.find(f'{{{NS_MAIN}}}v')
+        return strings[int(v.text)] if v is not None else ''
+    return ''.join(cell.itertext())
+
+
+def agregar_anexos(zip_entrada,rutas,hojas,ensayos,meta,avisos):
+    """Clona hojas nativas del baseline. Imágenes y estilos ya forman parte
+    del maestro; sus dibujos se copian con relación propia para cada hoja."""
+    wb=LET.fromstring(zip_entrada.read('xl/workbook.xml'))
+    rels=LET.fromstring(zip_entrada.read('xl/_rels/workbook.xml.rels'))
+    content=LET.fromstring(zip_entrada.read('[Content_Types].xml'))
+    nsct='http://schemas.openxmlformats.org/package/2006/content-types'
+    sheets=wb.find(f'{{{NS_MAIN}}}sheets')
+    next_id=max(int(s.get('sheetId')) for s in sheets)+1
+    additions={}
+    strings=[]
+    if 'xl/sharedStrings.xml' in zip_entrada.namelist():
+        strings=[''.join(s.itertext()) for s in LET.fromstring(zip_entrada.read('xl/sharedStrings.xml'))]
+    mapa={}
+    if '_MAPA' not in rutas: raise ValueError('La plantilla maestro no contiene _MAPA; reconstruya anexos')
+    for row in hojas['_MAPA'].sheet_data.findall(f'{{{NS_MAIN}}}row')[1:]:
+        vals=[valor_texto_xml(c,strings) for c in row.findall(f'{{{NS_MAIN}}}c')]
+        if len(vals)>=4 and vals[0] in M.ANEXOS: mapa.setdefault(vals[0],[]).append((vals[1],vals[3]))
+    avisos_rows=[]
+    for ensayo in ensayos:
+        key=ensayo.get('config_key')
+        if key not in M.ANEXOS or ensayo.get('calicata',{}).get('parent_type') not in (None,'progresiva'): continue
+        tpl,_,prefix=M.ANEXOS[key]
+        if tpl not in rutas: raise ValueError(f'La plantilla no tiene anexo {tpl}')
+        nombre=f'{prefix} {ensayo["id"]}'[:31]
+        hoja=HojaXML(zip_entrada.read(rutas[tpl]),nombre)
+        prop=hoja.root.find('m:sheetPr',hoja.ns)
+        if prop is not None: prop.attrib.pop('codeName',None)
+        cal=ensayo.get('calicata') or {}
+        est=ensayo.get('estrato') or {}
+        proy=meta.get('proyecto') or {}
+        datos={'datos':ensayo.get('datos_ensayo') or {},'meta':{
+            'codigo_ensayo':ensayo.get('codigo_ensayo') or str(ensayo['id']),
+            'proyecto_nombre':proy.get('nombre_proyecto'),'tramo_nombre':ensayo.get('tramo',{}).get('nombre'),
+            'calicata':cal.get('codigo') or cal.get('nombre'),'estrato':est.get('nombre') or str(est.get('orden') or ''),
+            'progresiva':cal.get('codigo'),'fecha_muestreo':cal.get('fecha_ejecucion'),
+            'profundidad':f'{est.get("cota_inicial", "")} - {est.get("cota_final", "")}',
+            'lado':cal.get('lado'),'coordenada_este':cal.get('coordenada_este'),
+            'coordenada_norte':cal.get('coordenada_norte'), 'solicitante':proy.get('solicitante'),
+            'distrito':proy.get('distrito'),'provincia':proy.get('provincia'),'departamento':proy.get('departamento')}}
+        for ruta,ref in mapa.get(key,[]):
+            val=resolver(datos,ruta)
+            if val is None or val=='': continue
+            col,row=parsear_coord(ref)
+            if ruta.endswith('fecha_muestreo'): val=M.fecha_a_datetime(val)
+            elif ruta.startswith('datos.'): val=valor_numerico(val,ruta.rsplit('.',1)[-1])
+            if val is not None: hoja.escribir(col,row,val)
+        hoja.invalidar_cache()
+        dst=f'xl/worksheets/grtc_anexo_{next_id}.xml'
+        additions[dst]=hoja.serializar()
+        sheetrelpath=posixpath.join(posixpath.dirname(rutas[tpl]),'_rels',posixpath.basename(rutas[tpl])+'.rels')
+        if sheetrelpath in zip_entrada.namelist():
+            sheetrels=LET.fromstring(zip_entrada.read(sheetrelpath))
+            for rel in sheetrels:
+                if rel.get('Type','').endswith('/drawing'):
+                    drawing=posixpath.normpath(posixpath.join(posixpath.dirname(rutas[tpl]),rel.get('Target')))
+                    newdraw=f'xl/drawings/grtc_anexo_{next_id}.xml'
+                    additions[newdraw]=zip_entrada.read(drawing)
+                    drawingrels=posixpath.join(posixpath.dirname(drawing),'_rels',posixpath.basename(drawing)+'.rels')
+                    if drawingrels in zip_entrada.namelist():
+                        additions[f'xl/drawings/_rels/grtc_anexo_{next_id}.xml.rels']=zip_entrada.read(drawingrels)
+                    rel.set('Target',f'../drawings/grtc_anexo_{next_id}.xml')
+                    LET.SubElement(content,f'{{{nsct}}}Override',PartName='/'+newdraw,ContentType='application/vnd.openxmlformats-officedocument.drawing+xml')
+            additions[f'xl/worksheets/_rels/grtc_anexo_{next_id}.xml.rels']=LET.tostring(sheetrels,xml_declaration=True,encoding='UTF-8',standalone=True)
+        rid=f'rIdGRTC{next_id}'
+        # Área/títulos de impresión son nombres locales por índice de hoja.
+        defined=wb.find(f'{{{NS_MAIN}}}definedNames')
+        if defined is not None:
+            tpl_index=next(i for i,s in enumerate(sheets) if s.get('name')==tpl)
+            for dn in list(defined):
+                if dn.get('localSheetId')==str(tpl_index) and dn.get('name') in ('_xlnm.Print_Area','_xlnm.Print_Titles'):
+                    cloned=copy.deepcopy(dn)
+                    cloned.set('localSheetId',str(len(sheets)))
+                    cloned.text=(cloned.text or '').replace("'"+tpl+"'!","'"+nombre+"'!").replace(tpl+'!',"'"+nombre+"'!")
+                    defined.append(cloned)
+        LET.SubElement(sheets,f'{{{NS_MAIN}}}sheet',{'name':nombre,'sheetId':str(next_id),f'{{{NS_REL_DOC}}}id':rid})
+        LET.SubElement(rels,f'{{{NS_PKG_REL}}}Relationship',Id=rid,Type=NS_REL_DOC+'/worksheet',Target=f'worksheets/grtc_anexo_{next_id}.xml')
+        LET.SubElement(content,f'{{{nsct}}}Override',PartName='/'+dst,ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml')
+        next_id+=1
+    # Observaciones legibles en el archivo, no únicamente stdout truncado.
+    root=LET.Element(f'{{{NS_MAIN}}}worksheet',nsmap={None:NS_MAIN})
+    LET.SubElement(root,f'{{{NS_MAIN}}}sheetData')
+    obs=HojaXML(LET.tostring(root),'Avisos Geoportal')
+    obs.escribir(1,1,'OBSERVACIONES DE INTEGRACIÓN DEL MAESTRO')
+    for i,message in enumerate(avisos.lista,2): obs.escribir(1,i,message)
+    dst=f'xl/worksheets/grtc_avisos_{next_id}.xml'
+    additions[dst]=obs.serializar()
+    rid=f'rIdGRTC{next_id}'
+    LET.SubElement(sheets,f'{{{NS_MAIN}}}sheet',{'name':'Avisos Geoportal','sheetId':str(next_id),f'{{{NS_REL_DOC}}}id':rid})
+    LET.SubElement(rels,f'{{{NS_PKG_REL}}}Relationship',Id=rid,Type=NS_REL_DOC+'/worksheet',Target=f'worksheets/grtc_avisos_{next_id}.xml')
+    LET.SubElement(content,f'{{{nsct}}}Override',PartName='/'+dst,ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml')
+    calc=wb.find(f'{{{NS_MAIN}}}calcPr')
+    if calc is None: calc=LET.SubElement(wb,f'{{{NS_MAIN}}}calcPr')
+    calc.set('fullCalcOnLoad','1');calc.set('forceFullCalc','1');calc.set('calcMode','auto')
+    additions['xl/workbook.xml']=LET.tostring(wb,xml_declaration=True,encoding='UTF-8',standalone=True)
+    additions['xl/_rels/workbook.xml.rels']=LET.tostring(rels,xml_declaration=True,encoding='UTF-8',standalone=True)
+    additions['[Content_Types].xml']=LET.tostring(content,xml_declaration=True,encoding='UTF-8',standalone=True)
+    return additions
+
+
 def generar(payload_path, plantilla_path, salida_path):
     avisos = Avisos()
     meta, calicatas, ensayos = {}, [], []
@@ -288,6 +422,41 @@ def generar(payload_path, plantilla_path, salida_path):
             registro['tramo'] = meta['tramo']
     calicatas.sort(key=lambda r: (str(r.get('tramo', {}).get('id')), r['calicata']['id']))
     ensayos.sort(key=lambda r: (r['calicata']['id'], r.get('estrato', {}).get('orden') or 0, r['id']))
+    # La etiqueta de variante no transforma un procedimiento estándar.
+    import unicodedata
+    variantes_no_verificadas={}
+    for ensayo in ensayos:
+        datos=ensayo.get('datos_ensayo') or {}
+        key=ensayo.get('config_key')
+        if key=='cbr':
+            variante=str(resolver(datos,'general_fields.variante_cbr') or '').strip()
+            normal=''.join(c for c in unicodedata.normalize('NFKD',variante.lower()) if not unicodedata.combining(c))
+            if normal not in ('','estandar','standard'):
+                variantes_no_verificadas[ensayo['id']]=f'CBR {variante}: procedimiento específico aún sin mapeo verificado'
+        elif key=='proctor':
+            resultado=ensayo.get('resultado') or {}
+            method=resolver(datos,'general_fields.metodo_proctor') or resolver(datos,'general_fields.metodo_abc') or resolver(resultado,'metodo_abc') or resolver(resultado,'results.metodo_abc')
+            if method:
+                variantes_no_verificadas[ensayo['id']]=f'Proctor método {method}: procedimiento ABC aún sin validación específica'
+    # El formato original aloja un ensayo vigente por familia/muestra.
+    # Históricos de esa familia se señalan y contabilizan, nunca se mezclan
+    # parcialmente ni se sobrescriben silenciosamente.
+    ultima_familia={}
+    historicos=set()
+    for ensayo in ensayos:
+        if ensayo['id'] in variantes_no_verificadas: continue
+        if ensayo.get('config_key') in M.ANEXOS: continue
+        key=(ensayo['calicata']['id'],ensayo.get('estrato',{}).get('id'),ensayo.get('config_key'))
+        rank=(str(ensayo.get('fecha') or ''),int(ensayo['id']))
+        anterior=ultima_familia.get(key)
+        if anterior is None or rank>anterior[0]: ultima_familia[key]=(rank,ensayo['id'])
+    for ensayo in ensayos:
+        if ensayo['id'] in variantes_no_verificadas: continue
+        if ensayo.get('config_key') in M.ANEXOS: continue
+        key=(ensayo['calicata']['id'],ensayo.get('estrato',{}).get('id'),ensayo.get('config_key'))
+        if ultima_familia[key][1]!=ensayo['id']:
+            historicos.add(ensayo['id'])
+            avisos.add(f'Ensayo histórico {ensayo["id"]} ({ensayo.get("config_key")}) omitido de BD: vigente {ultima_familia[key][1]}, seleccionado por fecha e ID.')
 
     estratos_por_calicata = {r['calicata']['id']: r.get('estratos') or [] for r in calicatas}
     prefijos = {}
@@ -298,10 +467,24 @@ def generar(payload_path, plantilla_path, salida_path):
     proyecto = meta.get('proyecto') or {}
 
     escrituras = 0
+    omitidos=0
+    tipos_pendientes=set()
+    # Una fila BD_ representa una muestra/estrato: sus familias comparten
+    # clave. Dos filas con la misma clave harían VLOOKUP devolver una vacía.
+    fila_muestra={}
+    integrados=0
+    integrated_records=[]
     with zipfile.ZipFile(plantilla_path) as zip_entrada:
         rutas = ruta_hojas(zip_entrada)
         hojas = {nombre: HojaXML(zip_entrada.read(ruta), nombre)
                  for nombre, ruta in rutas.items()}
+        # La plantilla es limpia, pero también saneamos runtime si se usa una
+        # copia ya generada: no mezclar valores de otra selección/proyecto.
+        for nombre in ['BD_','BD_t','BD_ENS','GR_DB','LL_DB','HUM_DB','PR_DE_BD','PR_HU_BD','CBR_BD','Ge_DB','Pe_DB',
+                       'LLs_DB','BD_GR','BD_LA_2','BD_HU_2','BD_PR_2','BD_CBR_2','CBR_CO_M_BD','CBR_CO_AI_BD','CBR_CO_DI_BD','CBR_CO_EX_BD','CBR_CO_PE_BD']:
+            if nombre in hojas: hojas[nombre].limpiar_constantes(3)
+        for nombre in ['BD_PR','BD_PR_PE','TRAMO','TRAMO_PE']:
+            if nombre in hojas: hojas[nombre].limpiar_constantes(2)
 
         # --- TRAMO -----------------------------------------------------------
         tramo = hojas['TRAMO']
@@ -345,8 +528,10 @@ def generar(payload_path, plantilla_path, salida_path):
                      (M.COL_BD_PR['descripcion'], calicata.get('descripcion')),
                      (M.COL_BD_PR['este'], calicata.get('coordenada_este')),
                      (M.COL_BD_PR['norte'], calicata.get('coordenada_norte')),
-                     (M.COL_BD_PR['zona'], M.ZONA_UTM_DEFAULT),
+                     (M.COL_BD_PR['zona'], calicata.get('zona_utm') or calicata.get('zona')),
                      (M.COL_BD_PR['n_estratos'], len(estratos))]
+            if not (calicata.get('zona_utm') or calicata.get('zona')):
+                avisos.add(f'Calicata {calicata.get("codigo")}: zona UTM no proporcionada; no se asume una zona.')
             for k, estrato in enumerate(estratos[:M.MAX_ESTRATOS_POR_CALICATA]):
                 pares.append((M.COL_ESTRATO_BD_PR[k][0], estrato.get('cota_inicial')))
                 pares.append((M.COL_ESTRATO_BD_PR[k][1], estrato.get('cota_final')))
@@ -361,6 +546,9 @@ def generar(payload_path, plantilla_path, salida_path):
         bd_ens = hojas['BD_ENS']
         tipos_por_calicata = {}
         for ensayo in ensayos:
+            if ensayo['id'] in variantes_no_verificadas: continue
+            if ensayo['id'] in historicos:
+                continue
             parent = ensayo.get('calicata', {}).get('parent_type')
             if parent in (None, 'progresiva'):
                 tipos_por_calicata.setdefault(ensayo['calicata']['id'], set()).add(ensayo.get('config_key'))
@@ -377,14 +565,31 @@ def generar(payload_path, plantilla_path, salida_path):
         codigos = []
         fila = M.FILA_BD_
         for ensayo in ensayos:
+            if ensayo['id'] in variantes_no_verificadas:
+                avisos.add(f'Ensayo {ensayo["id"]} omitido: {variantes_no_verificadas[ensayo["id"]]}')
+                tipos_pendientes.add(variantes_no_verificadas[ensayo['id']].split(':',1)[0])
+                omitidos+=1
+                continue
+            if ensayo['id'] in historicos:
+                omitidos+=1
+                continue
             config_key = ensayo.get('config_key')
             parent = ensayo.get('calicata', {}).get('parent_type')
             if parent not in (None, 'progresiva'):
                 avisos.add(f'ensayo {ensayo["id"]} ({config_key}) omitido: pertenece a {parent}')
+                omitidos+=1
                 continue
             if config_key in M.PENDIENTES:
                 avisos.add(f'ensayo {ensayo["id"]} ({config_key}) pendiente en el maestro: '
                            f'{M.PENDIENTES[config_key]}')
+                tipos_pendientes.add(config_key)
+                omitidos+=1
+                continue
+            if config_key not in M.MAPEO_ENSAYOS and config_key not in M.ANEXOS:
+                tipos_pendientes.add(str(config_key))
+                avisos.add(f'ensayo {ensayo["id"]}: tipo {config_key} sin integración verificada')
+                omitidos+=1
+                continue
             if fila > M.MAX_FILA_ENSAYO + M.FILA_BD_:
                 avisos.add('BD_: límite de filas del maestro alcanzado')
                 break
@@ -393,15 +598,20 @@ def generar(payload_path, plantilla_path, salida_path):
                              if r['calicata']['id'] == calicata['id']), None)
             if registro is None:
                 avisos.add(f'ensayo {ensayo["id"]} omitido: calicata fuera del alcance')
+                omitidos+=1
                 continue
             estratos = estratos_por_calicata[calicata['id']]
             n_estrato = next((i + 1 for i, e in enumerate(estratos)
                               if e['id'] == ensayo['estrato']['id']), None)
             if n_estrato is None or n_estrato > 9:
                 avisos.add(f'ensayo {ensayo["id"]} omitido: estrato sin posición válida')
+                omitidos+=1
                 continue
             prefijo = prefijos[registro['tramo']['id']]
             codigo = M.codigo_calicata(prefijo, calicata['id']) + str(n_estrato)
+            key=(calicata['id'],ensayo['estrato']['id'])
+            if key not in fila_muestra: fila_muestra[key]=M.FILA_BD_+len(fila_muestra)
+            fila=fila_muestra[key]
             for col, valor in [(1, codigo),
                                (M.COL_BD_['nombre'], calicata.get('codigo') or calicata.get('nombre')),
                                (M.COL_BD_['lado'], calicata.get('lado')),
@@ -410,7 +620,7 @@ def generar(payload_path, plantilla_path, salida_path):
                                (M.COL_BD_['estrato'], n_estrato)]:
                 if valor is not None and not bd_.tiene_formula(col, fila):
                     escrituras += bd_.escribir(col, fila, valor)
-            codigos.append(codigo)
+            if codigo not in codigos: codigos.append(codigo)
             for celda_mapa in M.MAPEO_ENSAYOS.get(config_key, []):
                 hoja_ensayo = hojas[celda_mapa['hoja']]
                 val = buscar_valor(ensayo.get('datos_ensayo') or {}, celda_mapa, avisos, config_key)
@@ -418,8 +628,26 @@ def generar(payload_path, plantilla_path, salida_path):
                     num = valor_numerico(val, celda_mapa['campo'])
                     if num is not None and not hoja_ensayo.tiene_formula(celda_mapa['columna'], fila):
                         escrituras += hoja_ensayo.escribir(celda_mapa['columna'], fila, num)
-            fila += 1
-        n_ensayos = fila - M.FILA_BD_
+            if config_key=='proctor':
+                hojas['PR_DE_BD'].escribir_formula(f'Q{fila}',f'IF(AND(ISNUMBER(O{fila}),ISNUMBER(P{fila}),O{fila}>0,P{fila}>0),ROUND(PI()*O{fila}^2*P{fila}/4,1),"")')
+            integrados+=1
+            integrated_records.append(ensayo)
+        n_ensayos = integrados
+
+        # Parámetros CBR por muestra, no constantes globales del proyecto de
+        # referencia. Los resultados siguen siendo fórmulas del formato MTC.
+        cbr=hojas['F_CBR']
+        for ref,col in [('U58',78),('D48',79),('N21',80),('V49',81),('V50',82)]:
+            cbr.escribir_formula(ref,f'IFERROR(VLOOKUP($C$2,CBR_BD!$A$3:$CM${max(36,len(fila_muestra)+2)},{col},FALSE),"")')
+        cbr.formulas.discard(parsear_coord('U59'))
+        cbr.escribir(*parsear_coord('U59'),0)
+        for i,(dial,expansion,out) in enumerate([('F','G','H'),('I','J','K'),('L','M','N')]):
+            for row in range(41,46):
+                cbr.escribir_formula(f'{out}{row}',f'IF(AND(ISNUMBER({dial}{row}),ISNUMBER($N$21),$N$21>0),{dial}{row}/25.4/$N$21*100,"")')
+        # Corregir referencia histórica rota a cápsulas Proctor; la tabla
+        # real y sus índices están confirmados por E30..K32.
+        for ref,col in [('E29',6),('G29',10),('I29',14),('K29',18)]:
+            hojas['F_PR'].escribir_formula(ref,f'IFERROR(VLOOKUP($C$2,PR_HU_BD!$A$3:$U${max(36,len(fila_muestra)+2)},{col},FALSE),"")')
 
         # --- Res: selección inicial y lista de códigos -------------------------
         if codigos:
@@ -434,22 +662,27 @@ def generar(payload_path, plantilla_path, salida_path):
                     escrituras += res.escribir(20, i, codigo)
 
         # --- Serializar y reempaquetar ----------------------------------------
+        for hoja in hojas.values(): hoja.invalidar_cache()
         xml_nuevos = {rutas[nombre]: hoja.serializar() for nombre, hoja in hojas.items()
                       if nombre in rutas}
-        wb_xml = activar_recalculo(zip_entrada, 'xl/workbook.xml', zip_entrada.read('xl/workbook.xml'))
+        additions=agregar_anexos(zip_entrada,rutas,hojas,integrated_records,meta,avisos)
 
         with zipfile.ZipFile(salida_path, 'w', zipfile.ZIP_DEFLATED) as salida:
             for item in zip_entrada.infolist():
                 datos_item = zip_entrada.read(item.filename)
-                if item.filename == 'xl/workbook.xml':
-                    datos_item = wb_xml
+                if item.filename in additions:
+                    datos_item = additions[item.filename]
                 elif item.filename in xml_nuevos:
                     datos_item = xml_nuevos[item.filename]
                 salida.writestr(item, datos_item)
+            for name,part in additions.items():
+                if name not in zip_entrada.namelist(): salida.writestr(name,part)
 
     print(json.dumps({'ok': True, 'tramos': len(prefijos), 'calicatas': n_calicatas,
                       'ensayos': n_ensayos, 'escrituras': escrituras,
-                      'avisos': avisos.lista[:60]}, ensure_ascii=False))
+                      'filas_muestras':len(fila_muestra),'integrados':integrados,
+                      'omitidos':omitidos,'tipos_pendientes':sorted(tipos_pendientes),
+                      'total_avisos':len(avisos.lista),'avisos': avisos.lista[:60]}, ensure_ascii=False))
 
 
 def main():

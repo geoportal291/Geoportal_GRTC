@@ -53,7 +53,21 @@ Ambos originales contienen dibujos VML, controles y relaciones externas. Un guar
 
 Integrar dos libros en un solo `.xlsm` requiere mapear nombres repetidos (`TRAMO`, `BD_PR`), estilos, sharedStrings, dibujos, relaciones, nombres locales y fórmulas, además de conciliar **dos proyectos VBA**. VBA no puede fusionarse pegando dos `vbaProject.bin`: el paquete acepta uno. La compilación de fichas y el ZIP de informes son entregables complementarios; no se presentan como el maestro solicitado.
 
-Decisión pendiente del usuario: elegir el libro principal que conservará estructura y navegación (MTC 61 hojas con perfiles añadidos, o P_ESTR 15 hojas con ensayos añadidos). Ninguno de los originales reúne ambos conjuntos. La implementación del maestro integrado debe seguir esa elección, con reparación de defectos activos y validación nativa posterior.
+Decisión confirmada: MTC 61 hojas principal con las 15 hojas de perfiles incorporadas. La plantilla integrada conserva un proyecto VBA conciliado; preservar sus bytes no demuestra la ejecución de cada botón.
+
+## Cierre incremental del maestro (06/10/2026)
+
+El worker modifica XML/ZIP, no guarda el libro con openpyxl. Vacía entradas de ejemplo antes de inyectar el alcance seleccionado, respeta fórmulas y elimina cachés de resultados de celdas para exigir recálculo. Se conserva byte a byte el VBA, los dibujos y los medios de la plantilla integrada. Las cachés propias de gráficos originales no se garantizan actualizadas en visores que no recalculan Excel.
+
+- CBR estándar: tres moldes, compactación, humedad, absorción, expansión y nueve penetraciones por molde mapeadas a columnas auténticas de `CBR_BD`; parámetros de anillo, área del pistón, disco y cargas patrón por muestra. El término independiente del anillo es cero, como en el original y en la ecuación multiplicativa web; no se reutiliza una calibración del proyecto de ejemplo.
+- Proctor: volumen vivo calculado desde diámetro y altura reales; si faltan, queda vacío con aviso, sin recuperar moldes históricos. Se repararon referencias activas rotas de cápsulas en `F_PR`.
+- Límites: incluye humedad natural de `tables.humedad_natural.1/2`. El índice tiene una fila por estrato compartida por familias. Si existen varias versiones de la misma familia/muestra, se elige fecha y luego id descendentes; las demás se cuentan como omitidas con aviso.
+- Cono, LWD, equivalente de arena y abrasión: anexos individuales con datos y fórmulas vivas de sus plantillas institucionales. No equivalen a las macros de captura de cada libro independiente.
+- Hoja visible `Avisos Geoportal`: lista completa; respuesta API limita lista a 60 y conserva `total_avisos`, `integrados`, `omitidos` y `tipos_pendientes`.
+
+Reconstrucción reproducible: ejecutar primero `scripts/xlsm_builder/construir_maestro.py` y después `scripts/xlsm_builder/incorporar_anexos_maestro.py` (requiere Excel local, macros deshabilitadas, sin modificar seguridad). El runtime del servidor no necesita Excel. Pruebas: `probar_maestro_worker.py` y `probar_maestro_cbr.py`; opción `--excel` de la segunda compara 14 celdas CBR con original abierto sólo lectura y macros deshabilitadas: prueba aprobada.
+
+Pendientes de paridad: variantes CBR anillo/inalterado y Proctor ABC no deben declararse resueltas mediante aliases; tablas incompletas conservan avisos. Faltan pruebas de acciones VBA, todas las series/gráficos tras recálculo, impresión/paginación y equivalencia literal de los nuevos informes de campo. La zona UTM no se infiere y un tramo sin código CU real no se exporta fabricando un código.
 
 El consolidado por calicata implementado es complementario: resumen vinculado a fichas de cada estrato, inventario de ensayos y fotografías locales en directorio permitido. Las imágenes remotas se muestran como referencias con aviso y enlace; no se descargan sin una política de almacenamiento/hosts definida.
 
@@ -64,3 +78,15 @@ El consolidado por calicata implementado es complementario: resumen vinculado a 
 3. Mapear datos reales hacia tablas crudas originales y resolver dependencias activas.
 4. Construir un maestro único conservando objetos, fórmulas y VBA conciliado.
 5. Validar en Excel: cambios de datos, recálculo, gráficos, macros, impresión y apertura sin reparación.
+
+## Acceso a entregables y revisión de alcance — 06/10/2026
+
+La descarga del maestro tiene dos entradas en la plataforma: el panel **Entregables · Excel maestro MTC** del dashboard de Suelos prepara el **proyecto completo** seleccionado, y el mismo panel de la vista general de ensayos prepara el **tramo seleccionado**. La exportación tabular “Exportar Todo” permanece separada y no equivale al maestro.
+
+El usuario pulsa **Preparar Excel maestro**. La plataforma genera el libro y muestra el número de calicatas y ensayos incluidos, los registros omitidos y los tipos pendientes comunicados por el generador. Cuando hay avisos, se muestran los primeros y se indica que los restantes están en la hoja de notas del libro. La descarga no empieza automáticamente: se ofrece **Descargar con los avisos indicados**, o **Descargar maestro** cuando no se notifican avisos. **Cancelar** descarta el archivo preparado. Cambiar de proyecto o tramo cancela la preparación anterior y elimina su resultado de la vista.
+
+Los tipos o variantes pendientes —incluidos CBR variantes o Proctor ABC cuando el generador los señale— no deben interpretarse como cálculos completos por estar presentes en el inventario. La ausencia de avisos tampoco certifica equivalencia visual, recálculo ni VBA nativo: esos criterios siguen sujetos a las pruebas de aceptación del maestro.
+
+El backend exige autenticación y acceso al proyecto, comprueba que el tramo pertenezca al proyecto y limita la generación simultánea. Obtiene datos por páginas y produce un archivo temporal; el resumen del generador se transmite con la respuesta. Si ese resumen falta o es inválido, la interfaz no ofrece descargar silenciosamente un libro cuyo alcance no se pueda comprobar. Los archivos temporales se limpian al finalizar la descarga o al fallar la preparación.
+
+Verificación local: **3 pruebas de servicio y 2 pruebas de interfaz aprobadas**, revisión de sintaxis y compilación desde checkout limpio completada por el orquestador. No se ejecutaron consultas de BD en esas pruebas; los accesos y la generación se simularon. **Despliegue pendiente** al registrar esta sección; la disponibilidad en la web de producción y la prueba de punta a punta aún no están confirmadas.
