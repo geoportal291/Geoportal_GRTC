@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { aplicar, verificar, verificarCbr, SELECT_CONFIG } = require('./aplicar_proctor_054');
 
 function row(enabled = true) {
@@ -10,6 +11,23 @@ function row(enabled = true) {
         general_fields: enabled ? [{ key: 'retenido_n4' }, { key: 'metodo_especificado' }] : [] },
         config_calculos: {}, results_config: { groups: enabled ? [{ fields: [{ name: 'results.proctor_abc.metodo' }] }] : [] } };
 }
+
+test('backup-only no ejecuta UPDATE y entrega hash verificable; hash ajeno revierte antes de mutar', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'config-backup-test-'));
+    const calls = [], before = row(false);
+    const client = { query: async (sql) => { calls.push(sql); return { rows: sql === SELECT_CONFIG ? [before] : [] }; } };
+    try {
+        const result = await aplicar(client, dir, 'MIGRATION', '054', { backupOnly: true });
+        assert.equal(result.backup_only, true);
+        assert.equal(calls.includes('MIGRATION'), false);
+        const content = JSON.parse(fs.readFileSync(result.backup, 'utf8'));
+        assert.equal(content.config_sha256, crypto.createHash('sha256').update(JSON.stringify(content.rows)).digest('hex'));
+        await assert.rejects(() => aplicar(client, dir, 'MIGRATION', '054', { expectedBackupHash: '0'.repeat(64) }), /cambió/);
+        assert.equal(calls.includes('MIGRATION'), false);
+        assert.equal(calls.at(-1), 'ROLLBACK');
+        assert.equal(fs.readdirSync(dir).length, 1);
+    } finally { for (const file of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, file)); fs.rmdirSync(dir); }
+});
 
 test('055 valida selector y opciones; no admite estándar como fallback', () => {
     const r = { config_tabla: { procedimiento_cbr_variantes: true, general_fields: [{ key: 'variante_cbr',

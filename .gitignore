@@ -45,3 +45,6 @@ Thumbs.db
 # Python
 __pycache__/
 *.pyc
+
+# Respaldos privados previos a migraciones de configuración
+/.private-backups/
