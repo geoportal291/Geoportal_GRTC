@@ -175,3 +175,7 @@ PENDIENTES = {
     'cbr_inalterado': 'hoja Cbr(inalterado) sin BD mapeada',
     'proctor_abc': 'variante sin BD propia en el maestro',
 }
+
+ANEXOS_VARIANTES = {'cbrvar_anillo': ('Cbr (ANILLO)', None, 'CBR Anillo'),
+                   'cbrvar_inalterada': ('Cbr(inalterado)', None, 'CBR Inalterado'),
+                   'cbrvar_a25': ('Cbr_A25', None, 'CBR A25')}
