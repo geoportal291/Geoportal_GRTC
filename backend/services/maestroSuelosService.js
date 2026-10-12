@@ -68,12 +68,14 @@ async function generarMaestro(proyectoId, tramoId, usuario, signal) {
     await write({ kind: 'meta', proyecto, tramo });
     let count = 0;
     for (const [kind, sql] of [['calicata', CALICATAS_SQL], ['ensayo', ENSAYOS_SQL]]) {
+      let countKind = 0;
       let cursor = 0;
       while (true) {
         checkAbort();
         const { rows } = await db.query(sql, [Number(proyectoId), tramoId == null ? null : Number(tramoId), cursor]);
         for (const row of rows) {
-          if (++count > 1000) throw fallo(413, 'El alcance excede 1000 registros; seleccione un tramo menor');
+          if (++countKind > 1000) throw fallo(413, `El alcance excede 1000 registros de ${kind}; seleccione un tramo menor`);
+          count++;
           if (kind === 'calicata') {
             if (row.estratos.length > 50) throw fallo(413, 'Una calicata excede 50 estratos');
             await write({ kind, calicata: { ...row, estratos: undefined }, estratos: row.estratos,

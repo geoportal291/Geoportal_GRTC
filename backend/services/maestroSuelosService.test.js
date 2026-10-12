@@ -5,7 +5,7 @@ const path = require('path');
 const vm = require('vm');
 const { EventEmitter } = require('events');
 
-function cargar(stdout) {
+function cargar(stdout, limits = null) {
   let cleaned = 0, spawned = 0;
   const stream = new EventEmitter();
   stream.write = () => true;
@@ -16,8 +16,12 @@ function cargar(stdout) {
       mkdtemp: async () => path.join(require('os').tmpdir(), 'grtc-test-maestro'),
       stat: async () => ({ size: 100 }), rm: async () => { cleaned++; },
     } },
-    '../conexion': { query: async (sql) => ({ rows: sql.includes('json_agg')
-      ? [{ id: 1, estratos: [], tramo_id: 2 }] : [] }) },
+    '../conexion': { query: async (sql, params) => {
+      if (!limits) return { rows: sql.includes('json_agg') ? [{ id: 1, estratos: [], tramo_id: 2 }] : [] };
+      const total = sql.includes('json_agg') ? limits.calicatas : limits.ensayos;
+      const cursor = params[2];
+      return { rows: Array.from({ length: Math.max(0, Math.min(25, total - cursor)) }, (_, i) => ({ id: cursor + i + 1, estratos: [], tramo_id: 2 })) };
+    } },
     './proyectosService': { getProyectoById: async () => ({ id: 1 }), getAssignedDetailedProyectos: async () => [] },
     './progresivasService': { getProgresivaById: async () => ({ id: 2, proyecto_id: 1 }) },
     child_process: { spawn: () => {
@@ -54,4 +58,20 @@ test('Proyecto no autorizado no consulta datos ni genera proceso', async () => {
   const { service, counts } = cargar('{}');
   await assert.rejects(service.generarMaestro(1, null, { id: 4, rol_nombre: 'USUARIO' }), (err) => err.status === 403);
   assert.equal(counts().spawned, 0);
+});
+
+test('Capacidad separada permite 1000 calicatas y 1000 ensayos con páginas de 25', async () => {
+  const { service, counts } = cargar(JSON.stringify({ ok: true, avisos: [] }), { calicatas: 1000, ensayos: 1000 });
+  const archivo = await service.generarMaestro(1, null, { rol_nombre: 'ADMIN' });
+  assert.equal(counts().spawned, 1);
+  await archivo.limpiar();
+});
+
+test('1001 calicatas o ensayos rechaza antes del worker y libera bloqueo', async () => {
+  for (const limits of [{ calicatas: 1001, ensayos: 0 }, { calicatas: 1, ensayos: 1001 }]) {
+    const { service, counts } = cargar('{}', limits);
+    await assert.rejects(service.generarMaestro(1, null, { rol_nombre: 'ADMIN' }), (err) => err.status === 413);
+    assert.equal(counts().spawned, 0);
+    assert.equal(counts().cleaned, 1);
+  }
 });
