@@ -1943,3 +1943,10 @@ WHERE ens.estrato_id = $1
 ORDER BY ens.fecha DESC NULLS LAST, ens.id DESC;
 -- 2026-10-12 09:10 America/Lima - Helper 054/055: consulta parametrizada compartida; $1 proctor o cbr por whitelist. No ejecutada remotamente.
 SELECT * FROM tipo_ensayo WHERE config_key = $1 FOR UPDATE;
+
+-- 2026-10-12 aproximadamente 09:27 America/Lima - EJECUCIÓN CONFIRMADA de 054 y 055 en producción por el orquestador.
+-- Máquina 83d196ef714de8; helper con respaldo previo descargado localmente y hashes de configuración/migración verificados.
+-- Ambas migraciones terminaron verified=true y verificaron idempotencia; consultas y UPDATE ya registrados arriba.
+-- Respaldo 054: .private-backups/tipo_ensayo_proctor_054_1791815187714_b191c3bd.json
+-- Respaldo 055: .private-backups/tipo_ensayo_cbr_055_1791815194270_676e9b39.json
+-- Respaldos owner-only excluidos de Git; no se modificaron ni recalcularon ensayos históricos.

@@ -1,6 +1,6 @@
 # Matriz de paridad de Mecánica de Suelos
 
-Actualización: 2026-10-05. Esta matriz separa implementación, prueba y equivalencia literal; una plantilla generada no demuestra ejecución de VBA en Excel.
+Actualización: 2026-10-12. Esta matriz separa implementación, prueba y equivalencia literal; una plantilla generada no demuestra ejecución de VBA en Excel. Backend `59ac47c` y frontend `0109871` están publicados; las configuraciones 054 y 055 se aplicaron con respaldo durable e idempotencia verificada. La aceptación institucional y los pendientes del maestro siguen abiertos.
 
 ## Referencias originales verificadas
 
@@ -15,15 +15,23 @@ Actualización: 2026-10-05. Esta matriz separa implementación, prueba y equival
 | TRAMO, BD_PR, BD_, BD_t, BD_ENS | Proyecto, tramo, progresiva, calicata, estratos, catálogo de ensayos | Existen servicios y formularios web | Comprobar codificación unívoca con más de un tramo y profundidad/estratos |
 | GR_DB, BD_GR, F_GR, GR_Form22, Granulometría | Datos crudos de tamices y peso; porcentajes, curva, Cu/Cc | Plantilla e informe individual existentes | Casos referencia idénticos y formatos comparados visualmente |
 | LL_DB, HUM_DB, BD_LA_2, BD_HU_2, F_LA/F_HU | Humedades, límite líquido/plástico/IP | Fórmulas y plantillas existentes | NP, muestras incompletas y corrección de LL en todas las salidas |
-| PR_DE_BD, PR_HU_BD, BD_PR_2, F_PR/Proctor2 | Proctor y método ABC | Plantilla individual existente; método requiere integración de granulometría | Comprobar procedimientos A/B/C y parámetros realmente aplicados |
-| CBR_BD, BD_CBR_2, CBR_CO_*_BD, F_CBR/Cbr_FORM/Cbr_A25/Anillo/Inalterado | Penetración, expansión y CBR | Informe básico existente; variantes no equivalen solamente a una etiqueta | Captura, cálculo y reporte particular para cada variante |
+| PR_DE_BD, PR_HU_BD, BD_PR_2, F_PR/Proctor2 | Proctor y método ABC | Procedimiento individual implementado y verificado localmente: 13 pruebas automatizadas y 18 casos de borde independientes; backend/frontend publicados y 054 aplicada con respaldo | Aceptar muestras reales; maestro ABC pendiente de mapeo específico |
+| CBR_BD, BD_CBR_2, CBR_CO_*_BD, F_CBR/Cbr_FORM/Cbr_A25/Anillo/Inalterado | Penetración, expansión y CBR | Estándar existente; variantes web V1 publicadas con capturas separadas y calibración explícita; 055 aplicada con respaldo | Informe individual Excel dedicado y aceptación real; A25 usa calibración cuadrática certificada, no la rama histórica defectuosa |
 | Ge_DB/Pe_DB, GePE_Form/GePU_FORM, EA, Abrasión | GE, equivalente de arena, abrasión | Plantillas existentes | Equivalencia numérica y editorial con referencias |
 | Cono arena | Calibración, humedad, densidades y compactación | Plantilla nueva `informe_cono_arena.xlsm`, 18 rutas _MAPA | Aceptación de estilo institucional y ejecución en Excel |
 | For. Campo LWD | Parámetros reales del equipo y 5 deflexiones | Plantilla nueva `informe_lwd.xlsm`, 14 rutas _MAPA | Confirmar tensión/equipo por certificado; prueba con mediciones de campo |
-| Res / Resumen | Ficha por estrato, calicata completa, fotos | Builder por estrato existente; consolidación en desarrollo | Completar todos los estratos, fotos y correspondencia con ensayos |
+| Res / Resumen | Ficha por estrato, calicata completa, fotos | Vista web y Excel consolidado implementados; impresión PDF del navegador disponible | Verificar todos los estratos, fotografías y presentación con un proyecto real |
 | CONTROL_GENERACION, TEXTO, DIBUJAR POLILINEAS, PE_PRINT/PE_PRINT2 | Perfil y exportación DXF | Workers perfil Excel/DXF existentes | Comparar simbología, cotas, escala, zonas y paginación |
 | UserForms / botones / impresiones | Captura, revisión y descargas dentro Geoportal | Funciones parcialmente reemplazadas web | Matriz de equivalentes de cada comando VBA y lotes |
-| Libro maestro único autónomo | Unir ensayos y perfil conservando cálculo/objetos | Pendiente, no se sustituye por compilación de fichas | Resolver referencias, mapas de datos, colisiones y ambos proyectos VBA |
+| Libro maestro único autónomo | Unir ensayos y perfil conservando cálculo/objetos | Worker y mapeos implementados; pruebas locales básicas de maestro y CBR superadas | Proctor ABC en maestro requiere validar su mapa y retirar gate sólo con evidencia; aceptación institucional y producción pendientes |
+
+## Aplicación controlada de las migraciones 054 y 055
+
+`backend/scripts/aplicar_proctor_054.js` abre conexión únicamente con `--apply`; exige `DATABASE_URL` en el entorno y `--backup-dir` explícito. Bloquea la fila Proctor, respalda su configuración completa en JSON exclusivo antes de modificarla, aplica la 054 y verifica gate, campos y grupo sin duplicados y eliminación de la fórmula obsoleta. Reaplica dentro de la misma transacción para comprobar idempotencia; sólo entonces confirma. Ante un fallo revierte y conserva el respaldo. No cambia ni recalcula ensayos existentes.
+
+El argumento `--migration 055` utiliza el mismo flujo para CBR, con selección restringida a 054/055. Verifica que ya exista exactamente un selector de variante y que, después de aplicar, contenga Estándar, Anillo, Inalterada y A25 con marcador de procedimiento activo. Sin selector previo revierte antes de ejecutar la migración. Las seis pruebas del helper aprobaron; las dos pruebas de despacho confirman bloqueo del informe individual estándar para variantes mientras su formato específico esté pendiente.
+
+Se verificó el modo sin conexión y siete pruebas aisladas del helper, incluidas respaldo sin UPDATE, verificación de hash y reversión. El orquestador confirmó después la aplicación remota de 054 y 055 el 12 de octubre, aproximadamente a las 09:27, con respaldo durable descargado y hashes comprobados. No se modificaron ni recalcularon ensayos históricos. Esto no constituye aceptación final del módulo ni paridad completa con los libros originales.
 
 ## Pruebas nuevas de informes de campo
 
@@ -67,14 +75,14 @@ El worker modifica XML/ZIP, no guarda el libro con openpyxl. Vacía entradas de 
 
 Reconstrucción reproducible: ejecutar primero `scripts/xlsm_builder/construir_maestro.py` y después `scripts/xlsm_builder/incorporar_anexos_maestro.py` (requiere Excel local, macros deshabilitadas, sin modificar seguridad). El runtime del servidor no necesita Excel. Pruebas: `probar_maestro_worker.py` y `probar_maestro_cbr.py`; opción `--excel` de la segunda compara 14 celdas CBR con original abierto sólo lectura y macros deshabilitadas: prueba aprobada.
 
-Pendientes de paridad: variantes CBR anillo/inalterado y Proctor ABC no deben declararse resueltas mediante aliases; tablas incompletas conservan avisos. Faltan pruebas de acciones VBA, todas las series/gráficos tras recálculo, impresión/paginación y equivalencia literal de los nuevos informes de campo. La zona UTM no se infiere y un tramo sin código CU real no se exporta fabricando un código.
+Pendientes de paridad: Proctor ABC en maestro no debe declararse resuelto mediante aliases; tablas incompletas conservan avisos. Las variantes CBR cuentan con el alcance V1 descrito más abajo. Faltan pruebas de acciones VBA, todas las series/gráficos tras recálculo, impresión/paginación y equivalencia literal de los nuevos informes de campo. La zona UTM no se infiere y un tramo sin código CU real no se exporta fabricando un código.
 
 El consolidado por calicata implementado es complementario: resumen vinculado a fichas de cada estrato, inventario de ensayos y fotografías locales en directorio permitido. Las imágenes remotas se muestran como referencias con aviso y enlace; no se descargan sin una política de almacenamiento/hosts definida.
 
 ## Orden de cierre
 
 1. Integrar y probar descargas cono/LWD y consolidado por calicata con fotos.
-2. Conectar ABC y cerrar variantes CBR con procedimientos validados.
+2. Conectar ABC al maestro y validar presentación/impresión de las variantes CBR V1.
 3. Mapear datos reales hacia tablas crudas originales y resolver dependencias activas.
 4. Construir un maestro único conservando objetos, fórmulas y VBA conciliado.
 5. Validar en Excel: cambios de datos, recálculo, gráficos, macros, impresión y apertura sin reparación.
@@ -99,4 +107,35 @@ Se corrigió el arranque Linux normalizando CRLF de `start.sh` durante la constr
 
 **Frontend desplegado**, imagen `01M48VMGW63VTRCKKQ1SR41TNK`. QA remota confirmó HTML **200**, recurso `main.f4a93215.js` con SHA-256 idéntico al artefacto local (`5664663858DA9EDBE524E737482F95C55A2436B7139CADD343A051460CDBD226`), configuración hacia el backend de octubre y presencia del panel de descarga maestro. Backend y frontend completaron el despliegue técnico; esto no equivale a aceptación funcional del flujo completo.
 
-Continúan pendientes de aceptación: recorrido autenticado con datos reales en la web; generación y descarga por proyecto y tramo; variantes CBR y procedimientos ABC señalados como pendientes por el generador; recálculo y ejecución de macros en Microsoft Excel; verificación de fotografías y presentación/impresión del informe consolidado. No se dispone todavía de una sesión de usuario autenticada para verificar el recorrido de punta a punta. Los ensayos o variantes omitidos se comunican en el resumen previo a descargar y en las notas del maestro. Conservar VBA o verificar hashes no demuestra ejecución de macros ni paridad completa con los originales.
+Continúan pendientes de aceptación: completar generación y descarga por proyecto y tramo; variantes CBR y procedimientos ABC señalados como pendientes por el generador; recálculo y ejecución de macros en Microsoft Excel; verificación de fotografías y presentación/impresión del informe consolidado. El 12 de octubre se realizó un recorrido autenticado real, con el bloqueo de codificación documentado abajo. Los ensayos o variantes omitidos se comunican en el resumen previo a descargar y en las notas del maestro. Conservar VBA o verificar hashes no demuestra ejecución de macros ni paridad completa con los originales.
+
+## Cierre técnico verificado del 12 de octubre
+
+El backend de octubre quedó publicado con revisión `4518da5`, imagen `01M4R78SXM07T01037WMQWM4QY`; se verificó health en ambas máquinas. El servicio conserva paginación de 25, límite de 30 MB y exclusión de generaciones concurrentes, y permite hasta 1000 calicatas y 1000 ensayos por separado, conforme a las hojas del maestro. También entrega al worker la ruta absoluta de la plantilla para resolver correctamente la estructura Docker. Cinco pruebas del servicio aprobaron, incluidas fronteras de capacidad y ruta explícita.
+
+El recorrido autenticado del tramo `5676` (Quellouno) superó los errores de límite global y de ubicación de la plantilla. La UI conserva el código vial explícito `104` y el usuario confirmó `CU-104`; el payload lo normaliza a `CU104`, sin derivar códigos del identificador ni modificar registros de la base de datos. La corrección está publicada. La descarga real produjo un maestro de aproximadamente 4.1 MB y 82 hojas, con 867 calicatas, 490 ensayos, dos omisiones de cantera/fuente y 1080 avisos; esos avisos y omisiones deben revisarse, por lo que obtener el archivo no equivale a aceptación final. Seis pruebas del servicio aprobaron.
+
+La incompatibilidad inicial de apertura nativa de los clones CBR quedó resuelta: abren normalmente, sin reparación, con curvas propias y sin cámaras/VML históricos; su alcance verificado se detalla abajo. El informe individual Excel de variantes sigue bloqueado con 422 para impedir producir un formato estándar incorrecto. La web compatible está publicada y 055 aplicada con respaldo. Estos avances no constituyen paridad completa ni aceptación institucional final.
+
+Publicación actual confirmada: backend `59ac47c`, imagen `01M4R86DDQWF64VK80EBF5NNXT`; frontend `0109871`, imagen `01M4R7TY7NPCCBV28RHH57QY98`. Las migraciones 054/055 se aplicaron una sola vez en la base compartida desde la máquina `83d196ef714de8`, con verificación de idempotencia. Sus respaldos JSON están en `.private-backups`, con permisos owner-only y exclusión de Git; hashes de configuración y migración comprobados antes del UPDATE.
+
+Descarga final del libro real completada a las 09:32 America/Lima: `C:/Users/PC/Downloads/Maestro_MTC_Proyecto_24_Tramo_5676 (1).xlsm`, 4 388 228 bytes. Alcance Quellouno `CU104`: 867 calicatas, 490 ensayos, dos omitidos y 1080 avisos. La verificación final aprobó: 82 hojas, ZIP válido y VBA idéntico al baseline; apertura normal en Microsoft Excel sin reparación, sólo lectura, recálculo completo en 7.14 segundos con macros y eventos deshabilitados, y cierre sin guardar. `BD_PR!A17=CU1041005867` y `A868=CU1041006718` coinciden con `BD_PR_PE`; `TRAMO!A2=CU104`. Esto verifica el archivo real, pero la impresión, las acciones VBA y la aceptación institucional siguen pendientes.
+
+Siguen pendientes: Proctor ABC dentro del maestro; informe individual Excel dedicado para variantes CBR (bloqueo 422 activo); ampliar el selector histórico `Res` de 60 códigos; fotografías remotas en las salidas y prueba de eventos/acciones de macros. Los avisos y los dos omitidos requieren revisión institucional.
+
+### CBR variantes en el maestro: alcance V1 verificado (12/10/2026)
+
+`cbr_variantes.py` integra Anillo, Inalterada y A25 como una hoja independiente por ensayo, basada en el formato original correspondiente. No sustituye el CBR estándar ni mezcla sus valores en `CBR_BD`. Cada clon contiene parámetros, datos crudos, fórmulas vivas y una curva XY propia de doce penetraciones. `_MAPA` registra las rutas del payload y sus celdas efectivas. Las hojas y partes originales (VBA, dibujos, gráficos y medios) permanecen idénticas por hash; no se ejecutaron macros.
+
+- Anillo: calibración lineal certificada en libras; A25: calibración cuadrática certificada en libras, con escala explícita. Ambas convierten a kg con `0.453592` y dividen por el área declarada. La rama histórica A25 modo 2 no se interpreta ni reutiliza: su expresión ambigua no es una calibración válida.
+- Inalterada: una muestra, carga directa en kg y condición SATURADO/NO SATURADO. El volumen saturado añade expansión medida a la geometría real; la altura útil ya debe excluir el disco. No se inventan tres probetas ni un resultado al 95/100% para esta modalidad.
+- Los tres formatos exigen certificado, área y cargas patrón, geometría y masas reales, cápsulas, expansión y doce cargas. Corrección del origen: desplazamiento manual explícito dentro de la curva, no tangente automática supuesta. Si CBR 0.2 supera 0.1, sólo se adopta con repetición confirmada. La interpolación Anillo/A25 al 95/100% se publica únicamente con tres densidades ordenadas, MDS dentro del intervalo y adopción válida por molde; no extrapola.
+- Las cámaras de celdas, capturas y botones/VML históricos no se transplantan al clon: conservaban resultados de ejemplo y producían una apertura incompatible. Los originales siguen preservados. Se crean curvas OOXML reales a partir de los datos propios; las macros específicas de esos botones no se prometen.
+
+Prueba reproducible: `python scripts/xlsm_builder/probar_maestro_variantes_cbr.py --excel`. Aprobó apertura normal sin reparación y con macros deshabilitadas; ocho comparaciones de cargas/densidades con el original, carga directa Inalterada, adopción, y edición de carga negativa, área cero, certificado vacío, expansión invertida y repetición no confirmada. También valida las tres modalidades, rechazo de datos incompletos/booleanos y hashes de las partes originales. Las comprobaciones nativas usan copias temporales y originales sólo lectura, sin guardar cambios en éstos. No reemplaza una revisión institucional de impresión, gráficos completos o acciones VBA. El informe individual dedicado y la integración Proctor ABC en maestro siguen pendientes.
+
+### Capacidad de calicatas y espejos de perfil (12/10/2026)
+
+El recorrido real detectó que el original sólo tenía fórmulas `BD_PR!A2:A16`, aunque el worker aceptaba hasta 1000 calicatas. Se materializan ahora las claves/formatos de todas las filas exportadas, las claves se vinculan al tramo específico y no al selector global `TRAMO!J1`, y `BD_PR_PE`/`TRAMO_PE` reflejan las entradas completas de las hojas MTC. Las fórmulas de inventario `BD_ENS` y los rangos de búsqueda `BD_PR`/`BD_PR_PE` antes fijados a fila 16/18 se amplían al alcance exportado. No se reemplazan profundidades capturadas por fórmulas históricas.
+
+`python scripts/xlsm_builder/probar_maestro_capacidad_calicatas.py --excel` aprobó fixtures de 20 y 867 calicatas en dos tramos: claves, estilos, espejos, búsquedas de F_GR/Registro y hashes originales. Aprobó además apertura normal y recálculo nativo de 867 calicatas, verificando claves, tramos, espejos e inventario hasta fila 868 con macros deshabilitadas. No equivale a impresión/revisión nativa del libro real. La lista histórica del selector `Res` sigue limitada a 60 códigos y lo comunica mediante aviso; no implica pérdida de los datos en las bases, pero continúa siendo una limitación de navegación interactiva pendiente.
