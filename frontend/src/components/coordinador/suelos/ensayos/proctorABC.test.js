@@ -7,7 +7,7 @@ test.each([
   [40, 21, 29.9, '', '', '', ''], // acumulados incoherentes
   [50, 40, 29.9, 'C', 56, 152.4, 19],
 ])('Método y procedimiento por gradación %s/%s/%s', (n4, r38, r34, metodo, golpes, diametro, tamiz) => {
-  const result = evaluarProctorABC(n4, r38, r34);
+  const result = evaluarProctorABC(n4, r38, r34, 'Automatico');
   expect(result.metodo).toBe(metodo); expect(result.golpes).toBe(golpes);
   expect(result.diametro_mm).toBe(diametro); expect(result.tamiz_mm).toBe(tamiz);
 });
@@ -23,6 +23,11 @@ test('Respeta B/C especificados compatibles y rechaza A incompatible', () => {
   expect(evaluarProctorABC(10, 5, 2, 'C').metodo).toBe('C');
   expect(evaluarProctorABC(40, 25, 5, 'A').metodo).toBe('');
   expect(evaluarProctorABC(10, 5, 2, 'histórico').metodo).toBe('');
+});
+test('No supone Automático cuando falta la selección guardada', () => {
+  expect(evaluarProctorABC(10, 5, 2).metodo).toBe('');
+  expect(evaluarProctorABC(10, 5, 2, '').metodo).toBe('');
+  expect(evaluarProctorABC(10, 5, 2, 'Automatico').metodo).toBe('A');
 });
 test('Motor preserva ausencia histórica y procesa campos planos sin convertir método C a cero', () => {
   const config = { 'results.base': '= 1 + 1' };

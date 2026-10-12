@@ -7,7 +7,9 @@ afirmar que la disposición editorial sea la misma del F_PR institucional.
 """
 import math
 
-VERSION = 'ABC-MTC-E115-v1'
+# Contrato PROVISIONAL de cálculo; la aceptación institucional del algoritmo
+# y la ficha individual publicada permanecen pendientes.
+VERSION = 'ABC-MTC-E115-malla201-P0'
 
 
 def _numero(valor):
@@ -139,10 +141,14 @@ def poblar(hoja, ensayo, meta):
                          'A27':'Masa suelo seco (g)','A28':'Densidad húmeda (g/cm³)',
                          'A29':'Humedad (%)','A30':'Densidad seca (g/cm³)',
                          'A32':'Máxima densidad seca (g/cm³)','D32':'Humedad óptima (%)',
-                         'A34':'COEFICIENTES CÚBICOS (datos recalculables)',
+                         'A34':'COEFICIENTES CÚBICOS (cuatro probetas válidas)',
                          'A35':'a3','A36':'a2','A37':'a1','A38':'a0',
                          'G40':'Humedad para curva (%)','H40':'Densidad seca interpolada',
-                         'A42':'MTC E115 §§2.2/2.3: equipo y método verificados con captura; el ajuste es interpolación cúbica de cuatro puntos.'}.items():
+                         'J40':'Malla P0 humedad (201 nodos)','K40':'Malla P0 densidad seca',
+                         'A42':'AJUSTE PROVISIONAL P0: cúbica de cuatro puntos, malla 201 nodos de mín-5% rango a máx+5% rango.',
+                         'A43':'P0 requiere máximo ESTRICTAMENTE dentro de humedades medidas; no publica máximos extrapolados.',
+                         'A44':'La plantilla Excel individual vigente todavía utiliza la malla sin esta guarda. Aprobación de laboratorio pendiente.',
+                         'A45':'Estado del ajuste:'}.items():
         hoja.escribir(*_ref(celda), valor)
     trazado = []
     def entrada(ref, ruta, valor):
@@ -186,8 +192,9 @@ def poblar(hoja, ensayo, meta):
         formula(30,f'IF(AND(ISNUMBER({col}28),ISNUMBER({col}29)),{col}28/(1+{col}29/100),"")')
     x = [f'{c}29' for c in 'BCDE']
     y = [f'{c}30' for c in 'BCDE']
-    # Cuatro coeficientes de Lagrange: polinomio cúbico único, sin LINEST
-    # matricial ni vínculos a hojas auxiliares externas al ensayo.
+    # Cuatro coeficientes de Lagrange: con exactamente cuatro puntos,
+    # interpolación cúbica matemáticamente equivalente a LINEST del individual.
+    # No aplicar fallback cuadrático ni aceptar probetas inexistentes.
     for potencia, ref in [(3,'B35'),(2,'B36'),(1,'B37'),(0,'B38')]:
         terminos = []
         for i in range(4):
@@ -200,22 +207,42 @@ def poblar(hoja, ensayo, meta):
             terminos.append(f'{y[i]}*{numerador}/({denom})')
         hoja.escribir_formula(ref,'IFERROR(IF(AND(COUNT(B29:E30)=8,ISNUMBER($L$13),$L$13>0),'
                                    '('+'+'.join(terminos)+'),""),"")')
-    hoja.escribir_formula('G34','IFERROR(IF(ABS(B35)>1E-10,(-B36+SQRT(B36^2-3*B35*B37))/(3*B35),""),"")')
-    hoja.escribir_formula('H34','IFERROR(IF(ABS(B35)>1E-10,(-B36-SQRT(B36^2-3*B35*B37))/(3*B35),""),"")')
-    for ref, xref in [('G35','G34'),('H35','H34'),('G37','G36')]:
-        segundo = (f'6*$B$35*{xref}+2*$B$36<0' if xref!='G36' else '$B$36<0')
-        hoja.escribir_formula(ref,f'IF(AND(ISNUMBER({xref}),{xref}>MIN($B$29:$E$29),'
-                                f'{xref}<MAX($B$29:$E$29),{segundo}),'
-                                f'$B$35*{xref}^3+$B$36*{xref}^2+$B$37*{xref}+$B$38,"")')
-    hoja.escribir_formula('G36','IFERROR(IF(AND(ABS(B35)<=1E-10,B36<0),-B37/(2*B36),""),"")')
-    hoja.escribir_formula('B32','IF(COUNT(G35:H35,G37)=0,"",MAX(G35:H35,G37))')
-    hoja.escribir_formula('E32','IF(B32="","",IF(AND(ISNUMBER(G35),G35=B32),G34,'
-                              'IF(AND(ISNUMBER(H35),H35=B32),H34,G36)))')
+    # Malla de 201 muestras [min-5% rango, max+5% rango], igual que el
+    # contrato vigente web/Excel individual. El máximo es discreto (primer
+    # nodo vencedor), no el vértice analítico. Es P0, NO aprobación del método.
+    # Excel_maestro.py fija el gráfico original en G41:H81 (41 puntos):
+    # se mantiene una vista resumida sobre TODO el dominio y la malla oficial
+    # de cálculo en J41:K241, sin editar ni copiar objetos VBA.
+    minimo='MIN($B$29:$E$29)'
+    rango='(MAX($B$29:$E$29)-MIN($B$29:$E$29))'
+    inicio=f'({minimo}-0.05*{rango})'
+    ancho=f'(1.1*{rango})'
+    condicion='AND(COUNT($B$29:$E$30)=8,COUNT($B$35:$B$38)=4,ISNUMBER($L$13),$L$13>0)'
+    for row in range(41,242):
+        hoja.escribir_formula(f'J{row}',f'IF({condicion},{inicio}+{row-41}*{ancho}/200,"")')
+        hoja.escribir_formula(f'K{row}',f'IF(AND(ISNUMBER(J{row}),{condicion}),'
+                            f'$B$35*J{row}^3+$B$36*J{row}^2+$B$37*J{row}+$B$38,"")')
     for row in range(41,82):
-        hoja.escribir_formula(f'G{row}',f'IF(COUNT($B$29:$E$29)<4,"",MIN($B$29:$E$29)+'
-                            f'{row-41}*(MAX($B$29:$E$29)-MIN($B$29:$E$29))/40)')
-        hoja.escribir_formula(f'H{row}',f'IF(AND(ISNUMBER(G{row}),ISNUMBER($B$35)),'
+        hoja.escribir_formula(f'G{row}',f'IF({condicion},{inicio}+{row-41}*{ancho}/40,"")')
+        hoja.escribir_formula(f'H{row}',f'IF(AND(ISNUMBER(G{row}),{condicion}),'
                             f'$B$35*G{row}^3+$B$36*G{row}^2+$B$37*G{row}+$B$38,"")')
+    # INDEX/MATCH conserva el desempate del primer nodo (web usa > y no >=).
+    # Se exige argmáx estrictamente dentro de los puntos medidos, sin
+    # extrapolación; por ello también se descartan ambos extremos de grilla.
+    ganador='MATCH(MAX($K$41:$K$241),$K$41:$K$241,0)'
+    humedad_ganadora=f'INDEX($J$41:$J$241,{ganador})'
+    hoja.escribir_formula('B32',
+        f'IF(COUNT($K$41:$K$241)<>201,"",IFERROR(IF(AND('
+        f'{humedad_ganadora}>{minimo},{humedad_ganadora}<MAX($B$29:$E$29)),'
+        f'MAX($K$41:$K$241),""),""))')
+    hoja.escribir_formula('E32',
+        f'IF(B32="","",INDEX($J$41:$J$241,MATCH(B32,$K$41:$K$241,0)))')
+    hoja.escribir_formula('B45',
+        'IF(F9="","PROCEDIMIENTO SIN VALIDAR",'
+        'IF(COUNT(B29:E30)<>8,"MEDICIONES INCOMPLETAS",'
+        'IF(COUNT(K41:K241)<>201,"CURVA CÚBICA NO CALCULABLE",'
+        'IF(B32="","MÁXIMO FUERA DE HUMEDADES MEDIDAS: REVISAR ENSAYO",'
+        '"P0 PROVISIONAL: PENDIENTE APROBACIÓN DE LABORATORIO"))))')
     return trazado
 
 

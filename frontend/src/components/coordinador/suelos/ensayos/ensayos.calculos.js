@@ -234,39 +234,39 @@ function calcularRegresionLinealLog(xInput, yInput) {
 }
 
 /**
- * Curva de compactación Proctor por método MTC (como el formato oficial):
- * ajuste cúbico y = a0 + a1*w + a2*w² + a3*w³ evaluado sobre una grilla
- * fina de humedades; MDS = máximo de la grilla y OCH = humedad del máximo.
- * Con menos de 4 puntos válidos cae al ajuste cuadrático (compatibilidad).
+ * Curva Proctor bajo criterio de comparación PROVISIONAL (pendiente de aprobación
+ * por el laboratorio): cúbica de cuatro probetas y grilla de 201 humedades,
+ * extendida 5% por extremo como el generador individual histórico.
+ * Nunca extrapola un MDS/OCH desde mediciones incompletas, repetidas o desde
+ * el extremo del dominio; el ajuste definitivo debe validarse con laboratorio.
  * Devuelve { x (OCH), y (MDS), a0..a3, puntos[] } — x/y compatibles con
  * regresion_cuadratica para results.curva.
  */
-function proctorMtc(xInput, yInput) {
+export function proctorMtc(xInput, yInput) {
     const xArr = xInput && typeof xInput.toArray === 'function' ? xInput.toArray() : xInput;
     const yArr = yInput && typeof yInput.toArray === 'function' ? yInput.toArray() : yInput;
 
-    if (!Array.isArray(xArr) || !Array.isArray(yArr)) {
-        return { x: 0, y: 0, error: "Inputs must be arrays" };
+    const invalido = (error) => ({ x: null, y: null, error, puntos: [] });
+    if (!Array.isArray(xArr) || !Array.isArray(yArr) || xArr.length !== 4 || yArr.length !== 4) {
+        return invalido('Se requieren exactamente cuatro probetas Proctor completas.');
     }
-
-    const x = [];
-    const y = [];
-    for (let i = 0; i < Math.min(xArr.length, yArr.length); i++) {
-        const vx = Number(xArr[i]);
-        const vy = Number(yArr[i]);
-        if (Number.isFinite(vx) && Number.isFinite(vy) && vy !== 0) {
-            x.push(vx);
-            y.push(vy);
-        }
+    const datoReal = value => value !== null && value !== undefined &&
+        typeof value !== 'boolean' && String(value).trim() !== '' && Number.isFinite(Number(value));
+    if (!xArr.every(datoReal) || !yArr.every(datoReal)) {
+        return invalido('Faltan contenidos de humedad o densidades secas medidos.');
     }
-
-    if (x.length < 4) {
-        return calcularMaximoCuadratico(xInput, yInput);
+    const x = xArr.map(Number);
+    const y = yArr.map(Number);
+    if (x.some(v => v < 0) || y.some(v => v <= 0)) {
+        return invalido('Humedades o densidades Proctor fuera de rango físico.');
+    }
+    if (x.some((v, i) => x.some((other, j) => j > i && Math.abs(v - other) < 1e-5))) {
+        return invalido('Humedades repetidas: ajuste cúbico indeterminado.');
     }
 
     try {
-        // Mínimos cuadrados cúbico: con 4 puntos es interpolación exacta
-        // (equivalente al sistema 4x4 del formato MTC E 115).
+        // Con exactamente cuatro puntos, mínimos cuadrados coincide con la
+        // interpolación cúbica (salvo error numérico de la implementación).
         const X_matrix = math.matrix(x.map(w => [1, w, w * w, w * w * w]));
         const Y_matrix = math.matrix(y);
         const Xt = math.transpose(X_matrix);
@@ -275,7 +275,7 @@ function proctorMtc(xInput, yInput) {
             const XtX_inv = math.inv(math.multiply(Xt, X_matrix));
             Beta = math.multiply(XtX_inv, math.multiply(Xt, Y_matrix));
         } catch (singular) {
-            return calcularMaximoCuadratico(xInput, yInput);
+            return invalido('No se pudo obtener una cúbica estable con las cuatro mediciones.');
         }
 
         const coeffs = (Beta.toArray().flat ? Beta.toArray().flat() : Beta.toArray()).map(Number);
@@ -289,13 +289,22 @@ function proctorMtc(xInput, yInput) {
 
         let mejorW = x[0];
         let mejorY = -Infinity;
+        let indiceMaximo = -1;
         for (let i = 0; i <= N; i++) {
             const w = wMin + ((wMax - wMin) * i) / N;
             const d = evalua(w);
             if (Number.isFinite(d) && d > mejorY) {
                 mejorY = d;
                 mejorW = w;
+                indiceMaximo = i;
             }
+        }
+
+        // No etiquetar como óptimo un máximo situado en el límite de la
+        // grilla: indica que las mediciones no encierran el pico de compactación.
+        if (indiceMaximo <= 0 || indiceMaximo >= N || mejorW <= Math.min(...x) ||
+            mejorW >= Math.max(...x) || mejorY <= 0) {
+            return invalido('La curva no presenta un máximo interior en las humedades medidas.');
         }
 
         // Curva reducida para graficar (21 puntos de la grilla)
@@ -313,7 +322,7 @@ function proctorMtc(xInput, yInput) {
             metodo: 'cubica_mtc',
         };
     } catch (err) {
-        return { x: 0, y: 0, error: err.message };
+        return invalido('El ajuste cúbico Proctor no pudo calcularse.');
     }
 }
 

@@ -1,6 +1,6 @@
 // MTC E 115, Manual de Ensayo de Materiales 2016, apartados 2.2 y 2.3.
 // Los parámetros describen el procedimiento; no sustituyen la calibración del molde.
-export function evaluarProctorABC(n4Input, tresOctavosInput, tresCuartosInput, especificado = 'Automatico') {
+export function evaluarProctorABC(n4Input, tresOctavosInput, tresCuartosInput, especificado) {
   const porcentaje = (value) => {
     if (value === null || value === undefined || String(value).trim() === '') return null;
     const number = Number(value);
@@ -13,7 +13,12 @@ export function evaluarProctorABC(n4Input, tresOctavosInput, tresCuartosInput, e
   if (tresCuartos > 30) return invalid('Fuera del alcance de MTC E 115: retenido en 3/4″ superior al 30%.');
   // 2.2 permite hasta 30%, pero 2.3.3.5 describe C con menos de 30%; exigir revisión del borde.
   if (tresCuartos === 30) return invalid('Retenido 3/4″ igual a 30%: revisar la especificación antes de asignar el método.');
-  const elegido = String(especificado || 'Automatico').trim().toUpperCase();
+  // El valor predeterminado de la UI no demuestra qué procedimiento fue
+  // seleccionado/guardado. Sin selección explícita, no asignar método.
+  if (especificado === null || especificado === undefined || String(especificado).trim() === '') {
+    return invalid('Falta método especificado o selección explícita de Automático.');
+  }
+  const elegido = String(especificado).trim().toUpperCase();
   const automatico = ['AUTOMATICO', 'AUTOMÁTICO'].includes(elegido);
   if (!automatico && !['A', 'B', 'C'].includes(elegido)) return invalid('Método especificado no reconocido; conserve y revise el dato original.');
   const recomendado = n4 <= 20 ? 'A' : tresOctavos <= 20 ? 'B' : 'C';

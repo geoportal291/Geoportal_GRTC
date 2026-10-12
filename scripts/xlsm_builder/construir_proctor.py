@@ -115,7 +115,7 @@ def construir():
     par_ficha(ws, fila, 4, "Diám. (cm):")
     par_ficha(ws, fila, 6, "Altura (cm):")
     par_ficha(ws, fila, 8, "Vol. (cm³):")
-    ws[f"I{fila}"] = '=IF(AND(N(E17)>0,N(G17)>0),ROUND(PI()*POWER(E17,2)*G17/4,1),"")'
+    ws[f"I{fila}"] = '=IF(AND(ISNUMBER(E17),E17>0,ISNUMBER(G17),G17>0),ROUND(PI()*POWER(E17,2)*G17/4,1),"")'
     ws[f"I{fila}"].fill = PatternFill("solid", fgColor=CALC_FILL)
     ws[f"I{fila}"].font = F_TAB_CALC
     mapa += [
@@ -182,12 +182,15 @@ def construir():
             (f"datos.tables.datos_ensayo.m{n}.masa_suelo_humedo_molde", f"{col}{f_molde_suelo}", "numero", FMT_PESO),
             (f"datos.tables.datos_ensayo.m{n}.agua_incrementada", f"{col}{f_agua_inc}", "numero", FMT_PESO),
         ]
-        ws[f"{col}{f_suelo_hum}"] = f"=IF(COUNT({col}{f_molde}:{col}{f_molde_suelo})=2,{col}{f_molde_suelo}-{col}{f_molde},\"\")"
+        ws[f"{col}{f_suelo_hum}"] = (f'=IF(AND(ISNUMBER({col}{f_molde}),{col}{f_molde}>=0,'
+                                    f'ISNUMBER({col}{f_molde_suelo}),{col}{f_molde_suelo}>{col}{f_molde}),'
+                                    f'{col}{f_molde_suelo}-{col}{f_molde},"")')
         # El volumen sólo procede de las dimensiones reales del molde.
         # Un valor por defecto inventaría densidades y MDS/OCH.
         ws[f"{col}{f_vol}"] = '=IF(AND(ISNUMBER($I$17),$I$17>0),$I$17,"")'
-        ws[f"{col}{f_dens_hum}"] = (f"=IF(AND(ISNUMBER({col}{f_suelo_hum}),N({col}{f_vol})>0),"
-                                    f"IFERROR({col}{f_suelo_hum}/{col}{f_vol},0),\"\")")
+        ws[f"{col}{f_dens_hum}"] = (f'=IF(AND(ISNUMBER({col}{f_suelo_hum}),{col}{f_suelo_hum}>0,'
+                                    f'ISNUMBER({col}{f_vol}),{col}{f_vol}>0),'
+                                    f'{col}{f_suelo_hum}/{col}{f_vol},"")')
     ws.row_dimensions[f_datos[5] + 1].height = 6
 
     # ------------------------------------------ tabla cálculo de la humedad
@@ -213,12 +216,18 @@ def construir():
             (f"datos.tables.calculo_humedad.m{n}.masa_capsula_suelo_humedo", f"{col}{f_mcap_hum}", "numero", FMT_PESO),
             (f"datos.tables.calculo_humedad.m{n}.masa_capsula_suelo_seco", f"{col}{f_mcap_sec}", "numero", FMT_PESO),
         ]
-        ws[f"{col}{f_magua}"] = f"=IF(COUNT({col}{f_mcap_hum}:{col}{f_mcap_sec})=2,{col}{f_mcap_hum}-{col}{f_mcap_sec},\"\")"
-        ws[f"{col}{f_msec}"] = f"=IF(COUNT({col}{f_mcap},{col}{f_mcap_sec})=2,{col}{f_mcap_sec}-{col}{f_mcap},\"\")"
-        ws[f"{col}{f_humedad}"] = (f"=IF(AND(ISNUMBER({col}{f_msec}),N({col}{f_msec})>0),"
-                                   f"IFERROR({col}{f_magua}/{col}{f_msec}*100,0),\"\")")
-        ws[f"{col}{f_dens_sec}"] = (f"=IF(AND(ISNUMBER({col}{f_humedad}),ISNUMBER({col}{f_dens_hum})),"
-                                    f"IFERROR({col}{f_dens_hum}/(1+{col}{f_humedad}/100),0),\"\")")
+        ws[f"{col}{f_magua}"] = (f'=IF(AND(ISNUMBER({col}{f_mcap_hum}),ISNUMBER({col}{f_mcap_sec}),'
+                                 f'{col}{f_mcap_hum}>={col}{f_mcap_sec}),'
+                                 f'{col}{f_mcap_hum}-{col}{f_mcap_sec},"")')
+        ws[f"{col}{f_msec}"] = (f'=IF(AND(ISNUMBER({col}{f_mcap}),{col}{f_mcap}>=0,'
+                                f'ISNUMBER({col}{f_mcap_sec}),{col}{f_mcap_sec}>{col}{f_mcap}),'
+                                f'{col}{f_mcap_sec}-{col}{f_mcap},"")')
+        ws[f"{col}{f_humedad}"] = (f'=IF(AND(ISNUMBER({col}{f_magua}),{col}{f_magua}>=0,'
+                                   f'ISNUMBER({col}{f_msec}),{col}{f_msec}>0),'
+                                   f'{col}{f_magua}/{col}{f_msec}*100,"")')
+        ws[f"{col}{f_dens_sec}"] = (f'=IF(AND(ISNUMBER({col}{f_humedad}),{col}{f_humedad}>=0,'
+                                    f'ISNUMBER({col}{f_dens_hum}),{col}{f_dens_hum}>0),'
+                                    f'{col}{f_dens_hum}/(1+{col}{f_humedad}/100),"")')
 
     # ------------------------------------------------------- resultados MDS/OCH
     f_mds = f_dens_sec + 2
@@ -253,10 +262,12 @@ def construir():
     par_ficha(ws, r1, 1, "Ret. acum. Nº 4 (%):")
     par_ficha(ws, r1, 4, "Ret. acum. 3/8\" (%):")
     par_ficha(ws, r1, 7, "Ret. acum. 3/4\" (%):")
+    # La etiqueta de 3/4 ocupa G; H queda libre para leerla y el dato va
+    # en I. El mapa nunca puede escribir sobre el rótulo institucional.
     mapa += [
         ("datos.general_fields.retenido_n4", f"C{r1}", "numero", "0.00"),
         ("datos.general_fields.retenido_3_8", f"E{r1}", "numero", "0.00"),
-        ("datos.general_fields.retenido_3_4", f"G{r1}", "numero", "0.00"),
+        ("datos.general_fields.retenido_3_4", f"I{r1}", "numero", "0.00"),
     ]
     r2 = r1 + 1
     par_ficha(ws, r2, 1, "Método especificado:")
@@ -267,47 +278,95 @@ def construir():
     par_ficha(ws, r3, 1, "Golpes/capa:")
     par_ficha(ws, r3, 4, "Diám. nominal (mm):")
     par_ficha(ws, r3, 7, "Tamiz de preparación (mm):")
-    ws[f"K{r2}"] = f'=UPPER(TRIM(IF(C{r2}="","AUTOMATICO",C{r2})))'
-    ws[f"L{r2}"] = (f'=IF(COUNT(C{r1},E{r1},G{r1})<3,'
-                    f'"Se requieren retenidos válidos en Nº 4, 3/8 y 3/4.",'
-                    f'IF(OR(MIN(C{r1},E{r1},G{r1})<0,MAX(C{r1},E{r1},G{r1})>100),'
-                    f'"Los retenidos deben estar entre 0 y 100%.",'
-                    f'IF(OR(G{r1}>E{r1},E{r1}>C{r1}),'
-                    f'"Los retenidos acumulados no son coherentes con el orden de los tamices.",'
-                    f'IF(G{r1}>30,'
-                    f'"Fuera del alcance de MTC E 115: retenido en 3/4 superior al 30%.",'
-                    f'IF(G{r1}=30,'
-                    f'"Retenido 3/4 igual a 30%: revisar la especificación antes de asignar el método.",'
-                    f'IF(AND(K{r2}<>"A",K{r2}<>"B",K{r2}<>"C",K{r2}<>"AUTOMATICO",K{r2}<>"AUTOMÁTICO"),'
-                    f'"Método especificado no reconocido; conserve y revise el dato original.",'
-                    f'IF(OR(AND(K{r2}="A",C{r1}>20),AND(K{r2}="B",E{r1}>20)),'
-                    f'"El método especificado no cumple la gradación requerida por MTC E 115.",'
-                    f'IF(OR(K{r2}="AUTOMATICO",K{r2}="AUTOMÁTICO"),'
-                    f'"Método recomendado por gradación; prevalece la especificación del material.",'
-                    f'"Método especificado compatible con la gradación."))))))))')
+    # AUTOMATICO debe estar GUARDADO explícitamente, no inferirse ante C46
+    # vacío. Construir los IF en Python reduce errores de anidamiento.
+    ws[f"K{r2}"] = f'=UPPER(TRIM(C{r2}))'
+    advertencia_auto = "Método recomendado por gradación; prevalece la especificación del material."
+    advertencia_manual = "Método especificado compatible con la gradación."
+    auto = f'OR(K{r2}="AUTOMATICO",K{r2}="AUTOMÁTICO")'
+    validacion_gradacion = [
+        (f'COUNT(C{r1},E{r1},I{r1})<>3',
+         "Se requieren retenidos válidos en Nº 4, 3/8 y 3/4."),
+        (f'OR(MIN(C{r1},E{r1},I{r1})<0,MAX(C{r1},E{r1},I{r1})>100)',
+         "Los retenidos deben estar entre 0 y 100%."),
+        (f'OR(I{r1}>E{r1},E{r1}>C{r1})',
+         "Los retenidos acumulados no son coherentes con el orden de los tamices."),
+        (f'I{r1}>30',
+         "Fuera del alcance de MTC E 115: retenido en 3/4 superior al 30%."),
+        (f'I{r1}=30',
+         "Retenido 3/4 igual a 30%: revisar la especificación antes de asignar el método."),
+        (f'K{r2}=""',
+         "Se requiere método especificado A, B, C o Automatico guardado en el ensayo."),
+        (f'AND(K{r2}<>"A",K{r2}<>"B",K{r2}<>"C",NOT({auto}))',
+         "Método especificado no reconocido; conserve y revise el dato original."),
+        (f'OR(AND(K{r2}="A",C{r1}>20),AND(K{r2}="B",E{r1}>20))',
+         "El método especificado no cumple la gradación requerida por MTC E 115."),
+    ]
+    grado = f'IF({auto},"{advertencia_auto}","{advertencia_manual}")'
+    for condicion, mensaje in reversed(validacion_gradacion):
+        grado = f'IF({condicion},"{mensaje}",{grado})'
+    ws[f"L{r2}"] = "=" + grado
     ws[f"M{r2}"] = (f'=IF(OR(L{r2}="Método recomendado por gradación; prevalece la '
                     f'especificación del material.",L{r2}="Método especificado compatible '
                     f'con la gradación."),'
-                    f'IF(OR(K{r2}="AUTOMATICO",K{r2}="AUTOMÁTICO"),'
+                    f'IF({auto},'
                     f'IF(C{r1}<=20,"A",IF(E{r1}<=20,"B","C")),K{r2}),"")')
     ws[f"E{r2}"] = f"=M{r2}"
-    ws[f"G{r2}"] = f'=IF(M{r2}="","",5)'
+    ws[f"I{r2}"] = f'=IF(M{r2}="","",5)'
     ws[f"C{r3}"] = f'=IF(M{r2}="","",IF(M{r2}="C",56,25))'
     ws[f"E{r3}"] = f'=IF(M{r2}="","",IF(M{r2}="C",152.4,101.6))'
-    ws[f"G{r3}"] = f'=IF(M{r2}="","",IF(M{r2}="A",4.75,IF(M{r2}="B",9.5,19)))'
-    for celda_calc in (f"E{r2}", f"G{r2}", f"C{r3}", f"E{r3}", f"G{r3}"):
+    ws[f"I{r3}"] = f'=IF(M{r2}="","",IF(M{r2}="A",4.75,IF(M{r2}="B",9.5,19)))'
+    for celda_calc in (f"E{r2}", f"I{r2}", f"C{r3}", f"E{r3}", f"I{r3}"):
         ws[celda_calc].fill = PatternFill("solid", fgColor=CALC_FILL)
         ws[celda_calc].font = F_TAB_CALC
         ws[celda_calc].alignment = AL_CENTRO
     ws[f"E{r3}"].number_format = "0.0"
-    ws[f"G{r3}"].number_format = "0.00"
-    ws[f"G{r2}"].number_format = "0"
+    ws[f"I{r3}"].number_format = "0.00"
+    ws[f"I{r2}"].number_format = "0"
     ws[f"C{r3}"].number_format = "0"
+
+    # Verificación física que no depende de valores nominales supuestos.
+    # El margen de 5 % en diámetro y 0.25 lb en martillo sigue el contrato
+    # de proctor_abc_maestro.py; el volumen se calcula con diámetro REAL.
+    equipo = (
+        f'AND(ISNUMBER($E$17),$E$17>0,ISNUMBER($G$17),$G$17>0,'
+        f'ISNUMBER($I$17),$I$17>0,ABS($E$17-E{r3}/10)<=E{r3}/10*0.05,'
+        f'ISNUMBER($C$18),$C$18=C{r3},ISNUMBER($E$18),$E$18=I{r2},'
+        f'ISNUMBER($G$18),ABS($G$18-10)<=0.25)'
+    )
+    ws[f"N{r2}"] = (f'=IF(M{r2}="","",IF({equipo},"",'
+                     '"Falta equipo real o golpes, capas, martillo y molde no corresponden al método."))')
+    # Cuatro pares con cápsula identificada, masas coherentes y humedad
+    # medible; diferencias >=1e-5 previenen puntos duplicados para LINEST.
+    medidas = []
+    for col in LETRAS:
+        medidas.append(
+            f'AND(LEN(TRIM({col}{f_caps}&""))>0,'
+            f'ISNUMBER({col}{f_molde}),{col}{f_molde}>=0,'
+            f'ISNUMBER({col}{f_molde_suelo}),{col}{f_molde_suelo}>{col}{f_molde},'
+            f'ISNUMBER({col}{f_mcap}),{col}{f_mcap}>=0,'
+            f'ISNUMBER({col}{f_mcap_hum}),ISNUMBER({col}{f_mcap_sec}),'
+            f'{col}{f_mcap_hum}>={col}{f_mcap_sec},{col}{f_mcap_sec}>{col}{f_mcap},'
+            f'ISNUMBER({col}{f_humedad}),{col}{f_humedad}>=0,'
+            f'ISNUMBER({col}{f_dens_sec}),{col}{f_dens_sec}>0)'
+        )
+    for j, col in enumerate(LETRAS):
+        for other in LETRAS[j + 1:]:
+            medidas.append(f'ABS({col}{f_humedad}-{other}{f_humedad})>=0.00001')
+    muestras_validas = 'AND(' + ','.join(medidas) + ')'
+    ws[f"O{r2}"] = (f'=IF(M{r2}="","",IF({muestras_validas},"",'
+                     '"Se requieren cuatro probetas físicas completas con humedades distintas."))')
+    # P46 es la única señal que habilita el ajuste, nunca se rellena a mano.
+    ws[f"P{r2}"] = f'=IF(AND(M{r2}<>"",N{r2}="",O{r2}=""),1,0)'
     f_aviso = r3 + 1
     ws.merge_cells(start_row=f_aviso, start_column=2, end_row=f_aviso, end_column=9)
-    ws[f"B{f_aviso}"] = f'=IF(L{r2}="","",L{r2})'
+    ws[f"B{f_aviso}"] = (
+        f'=IF(M{r2}="",L{r2},IF(N{r2}<>"",N{r2},IF(O{r2}<>"",O{r2},'
+        f'IF(_DATOS!$G$4<>1,"La curva no tiene un máximo interior confiable '
+        f'entre las humedades medidas.",L{r2}))))'
+    )
     ws[f"B{f_aviso}"].font = Font(name="Calibri", size=8, italic=True)
-    for col_oculta in ("K", "L", "M"):
+    for col_oculta in ("K", "L", "M", "N", "O", "P"):
         ws.column_dimensions[col_oculta].hidden = True
     ws.row_dimensions[f_aviso + 1].height = 6
 
@@ -322,35 +381,38 @@ def construir():
     # puntos de ensayo (x = humedad, y = densidad seca)
     for j, col in enumerate(LETRAS):
         r = 3 + j
-        hd[f"A{r}"] = (f"=IF(OR(NOT(ISNUMBER(Reporte!{col}{f_humedad})),"
-                       f"NOT(ISNUMBER(Reporte!{col}{f_dens_sec})),Reporte!{col}{f_dens_sec}=0),"
-                       f"NA(),Reporte!{col}{f_humedad})")
+        hd[f"A{r}"] = (f'=IF(OR(Reporte!$P${r2}<>1,'
+                       f'NOT(ISNUMBER(Reporte!{col}{f_humedad})),'
+                       f'NOT(ISNUMBER(Reporte!{col}{f_dens_sec})),'
+                       f'Reporte!{col}{f_humedad}<0,Reporte!{col}{f_dens_sec}<=0),'
+                       f'NA(),Reporte!{col}{f_humedad})')
         hd[f"B{r}"] = (f"=IF(ISNA(A{r}),NA(),Reporte!{col}{f_dens_sec})")
-    # curva de compactación por método MTC (E 115): polinomio cúbico
-    # evaluado sobre una grilla de humedades (como el formato oficial).
-    # Con 4 puntos, LINEST es interpolación exacta (equivalente al sistema
-    # 4x4 del Excel del lab). Con <4 puntos se muestra el vértice de la
-    # parábola (respaldo) y la grilla queda sin datos.
-    hd["F1"] = '=IFERROR(INDEX(LINEST(B3:B6,A3:A6^{1,2,3}),1,1),"")'  # a3
-    hd["F2"] = '=IFERROR(INDEX(LINEST(B3:B6,A3:A6^{1,2,3}),1,2),"")'  # a2
-    hd["F3"] = '=IFERROR(INDEX(LINEST(B3:B6,A3:A6^{1,2,3}),1,3),"")'  # a1
-    hd["G1"] = '=IFERROR(INDEX(LINEST(B3:B6,A3:A6^{1,2,3}),1,4),"")'  # a0
-    # grilla: 20 humedades del 5% antes del mínimo al 5% después del máximo
-    hd["G2"] = '=IF(COUNT(A3:A6)<4,NA(),MIN(A3:A6)-0.05*(MAX(A3:A6)-MIN(A3:A6)))'
-    hd["G3"] = '=IF(NOT(ISNUMBER(G2)),NA(),((MAX(A3:A6)+0.05*(MAX(A3:A6)-MIN(A3:A6)))-G2)/200)'
+    # Contrato PROVISIONAL: exactamente cuatro probetas y polinomio cúbico
+    # LINEST. No se extrapola desde menos muestras ni se usa una parábola.
+    # Con cuatro puntos LINEST es interpolación cúbica exacta.
+    for cel, indice in (("F1", 1), ("F2", 2), ("F3", 3), ("G1", 4)):
+        hd[cel] = (f'=IF(Reporte!$P${r2}<>1,"",'
+                   f'IFERROR(INDEX(LINEST(B3:B6,A3:A6^{{1,2,3}}),1,{indice}),""))')
+    # 201 muestras del 5 % antes del mínimo al 5 % después del máximo.
+    hd["G2"] = '=IF(COUNT(A3:A6)<>4,"",MIN(A3:A6)-0.05*(MAX(A3:A6)-MIN(A3:A6)))'
+    hd["G3"] = '=IF(NOT(ISNUMBER(G2)),"",((MAX(A3:A6)+0.05*(MAX(A3:A6)-MIN(A3:A6)))-G2)/200)'
     for i in range(201):
         r = 3 + i
-        hd[f"H{r}"] = '=IF(OR(COUNT($A$3:$A$6)<4,NOT(ISNUMBER($G$2))),"",$G$2+(ROW()-3)*$G$3)'
-        hd[f"I{r}"] = f'=IF(H{r}="","",$F$1*H{r}^3+$F$2*H{r}^2+$F$3*H{r}+$G$1)'
-    # respaldo cuadrático (vértice) para ensayos con menos de 4 puntos
-    hd["F8"] = '=IFERROR(INDEX(LINEST(B3:B6,A3:A6^{1,2}),1,1),"")'
-    hd["F9"] = '=IFERROR(INDEX(LINEST(B3:B6,A3:A6^{1,2}),1,2),"")'
-    hd["F10"] = '=IFERROR(INDEX(LINEST(B3:B6,A3:A6^{1,2}),1,3),"")'
-    hd["F11"] = '=IF(AND(ISNUMBER(F8),N(F8)<>0),-F9/(2*F8),"")'
-    hd["F12"] = '=IF(ISNUMBER(F11),F8*F11^2+F9*F11+F10,"")'
-    # OCH (F4) y MDS (F5): cúbica sobre grilla; si no hay 4 puntos, vértice
-    hd["F4"] = '=IF(COUNT($A$3:$A$6)>=4,IFERROR(INDEX($H$3:$H$203,MATCH(MAX($I$3:$I$203),$I$3:$I$203,0)),""),IF(ISNUMBER($F$11),$F$11,""))'
-    hd["F5"] = '=IF(COUNT($A$3:$A$6)>=4,IFERROR(MAX($I$3:$I$203),""),IF(ISNUMBER($F$12),$F$12,""))'
+        hd[f"H{r}"] = '=IF(OR(COUNT($A$3:$A$6)<>4,NOT(ISNUMBER($G$2))),"",$G$2+(ROW()-3)*$G$3)'
+        hd[f"I{r}"] = (f'=IF(OR(NOT(ISNUMBER(H{r})),COUNT($F$1:$F$3,$G$1)<>4),'
+                        f'"",$F$1*H{r}^3+$F$2*H{r}^2+$F$3*H{r}+$G$1)')
+    # MATCH usa el primer máximo de la grilla, como el cálculo JS.
+    # Se publica sólo si está ESTRICTAMENTE dentro de la grilla y del
+    # intervalo real medido; no sirve un máximo extrapolado ni en el borde.
+    hd["F6"] = '=IF(COUNT($I$3:$I$203)<>201,"",IFERROR(MATCH(MAX($I$3:$I$203),$I$3:$I$203,0),""))'
+    hd["F7"] = '=IF(ISNUMBER(F6),INDEX($H$3:$H$203,F6),"")'
+    hd["G4"] = (
+        f'=IFERROR(IF(AND(Reporte!$P${r2}=1,ISNUMBER($F$6),$F$6>1,$F$6<201,'
+        '$F$7>MIN($A$3:$A$6),$F$7<MAX($A$3:$A$6),'
+        'INDEX($I$3:$I$203,$F$6)>0),1,0),0)'
+    )
+    hd["F4"] = '=IF($G$4=1,$F$7,"")'  # OCH (%)
+    hd["F5"] = '=IF($G$4=1,INDEX($I$3:$I$203,$F$6),"")'  # MDS (g/cm³)
     hd["K3"] = "=IF(ISNUMBER($F$4),$F$4,NA())"
     hd["L3"] = "=IF(ISNUMBER($F$5),$F$5,NA())"
     for nombre, ref in {"CurvaX": "$A$3:$A$6", "CurvaY": "$B$3:$B$6",
