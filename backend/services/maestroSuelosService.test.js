@@ -24,7 +24,11 @@ function cargar(stdout, limits = null) {
     } },
     './proyectosService': { getProyectoById: async () => ({ id: 1 }), getAssignedDetailedProyectos: async () => [] },
     './progresivasService': { getProgresivaById: async () => ({ id: 2, proyecto_id: 1 }) },
-    child_process: { spawn: () => {
+    child_process: { spawn: (exe, args) => {
+      const plantillaPos = args.indexOf('--plantilla');
+      assert.ok(plantillaPos >= 0, 'El servicio debe pasar la plantilla explícita al worker');
+      assert.equal(args[plantillaPos + 1], path.join(__dirname, '..', 'templates', 'maestro_integrado.xlsm'));
+      assert.ok(path.isAbsolute(args[plantillaPos + 1]));
       spawned++;
       const proc = new EventEmitter(); proc.stdout = new EventEmitter(); proc.stderr = new EventEmitter(); proc.kill = () => {};
       queueMicrotask(() => { proc.stdout.emit('data', Buffer.from(stdout)); proc.emit('close', 0); });

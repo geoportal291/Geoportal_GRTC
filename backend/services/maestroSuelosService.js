@@ -94,7 +94,8 @@ async function generarMaestro(proyectoId, tramoId, usuario, signal) {
     let reporte;
     await new Promise((resolve, reject) => {
       worker = spawn(process.env.PYTHON_EXE || process.env.PYTHON_BIN || (process.platform === 'win32' ? 'python' : 'python3'),
-        [path.join(__dirname, '..', 'python_worker', 'excel_maestro.py'), '--payload', payload, '--output', output], { windowsHide: true });
+        [path.join(__dirname, '..', 'python_worker', 'excel_maestro.py'), '--payload', payload, '--output', output,
+          '--plantilla', path.join(__dirname, '..', 'templates', 'maestro_integrado.xlsm')], { windowsHide: true });
       let errorText = '', outputText = '', expired = false;
       const timer = setTimeout(() => { expired = true; worker.kill(); }, 180000);
       worker.stdout.on('data', (chunk) => { outputText = (outputText + chunk.toString()).slice(-65536); });
