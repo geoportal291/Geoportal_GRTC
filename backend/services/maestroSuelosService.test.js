@@ -79,3 +79,15 @@ test('1001 calicatas o ensayos rechaza antes del worker y libera bloqueo', async
     assert.equal(counts().cleaned, 1);
   }
 });
+
+test('Normaliza únicamente código vial explícito y no fabrica desde identificador', () => {
+  const { service } = cargar('{}');
+  for (const codigo of [104, '104']) assert.equal(service.normalizarCodigoTramo(codigo), 'CU104');
+  assert.equal(service.normalizarCodigoTramo(100), 'CU100');
+  assert.equal(service.normalizarCodigoTramo('7'), 'CU007');
+  assert.equal(service.normalizarCodigoTramo('CU-104'), 'CU-104');
+  for (const codigo of [null, undefined, '', '9999', 'desconocido']) assert.equal(service.normalizarCodigoTramo(codigo), codigo);
+  const tramo = { id: 104 };
+  assert.equal(service.normalizarCodigoTramo(tramo.codigo), undefined);
+  assert.deepEqual(tramo, { id: 104 });
+});

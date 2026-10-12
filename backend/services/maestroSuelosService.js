@@ -9,6 +9,11 @@ const progresivas = require('./progresivasService');
 
 let ocupado = false;
 const fallo = (status, message) => Object.assign(new Error(message), { status });
+// La UI guarda el segmento numérico del código vial; no derivarlo del ID.
+function normalizarCodigoTramo(codigo) {
+  const texto = codigo == null ? '' : String(codigo).trim();
+  return /^\d{1,3}$/.test(texto) ? `CU${texto.padStart(3, '0')}` : codigo;
+}
 const CALICATAS_SQL = `SELECT p.id, p.codigo, p.nombre, p.descripcion, p.lado, p.coordenada_este,
  p.coordenada_norte, p.fecha_ejecucion, t.id AS tramo_id, t.nombre AS tramo_nombre, t.codigo AS tramo_codigo,
  COALESCE((SELECT json_agg(e ORDER BY e.orden, e.id) FROM estratos e
@@ -65,7 +70,7 @@ async function generarMaestro(proyectoId, tramoId, usuario, signal) {
       if (bytes > 30 * 1024 * 1024) throw fallo(413, 'Los datos exceden 30 MB; seleccione un tramo menor');
       if (!stream.write(line)) await once(stream, 'drain');
     };
-    await write({ kind: 'meta', proyecto, tramo });
+    await write({ kind: 'meta', proyecto, tramo: tramo ? { ...tramo, codigo: normalizarCodigoTramo(tramo.codigo) } : null });
     let count = 0;
     for (const [kind, sql] of [['calicata', CALICATAS_SQL], ['ensayo', ENSAYOS_SQL]]) {
       let countKind = 0;
@@ -79,8 +84,8 @@ async function generarMaestro(proyectoId, tramoId, usuario, signal) {
           if (kind === 'calicata') {
             if (row.estratos.length > 50) throw fallo(413, 'Una calicata excede 50 estratos');
             await write({ kind, calicata: { ...row, estratos: undefined }, estratos: row.estratos,
-              tramo: { id: row.tramo_id, codigo: row.tramo_codigo, nombre: row.tramo_nombre } });
-          } else await write({ kind, ...row });
+              tramo: { id: row.tramo_id, codigo: normalizarCodigoTramo(row.tramo_codigo), nombre: row.tramo_nombre } });
+          } else await write({ kind, ...row, tramo: row.tramo ? { ...row.tramo, codigo: normalizarCodigoTramo(row.tramo.codigo) } : row.tramo });
           cursor = row.id;
         }
         if (rows.length < 25) break;
@@ -134,4 +139,4 @@ async function generarMaestro(proyectoId, tramoId, usuario, signal) {
   }
 }
 
-module.exports = { generarMaestro, CALICATAS_SQL, ENSAYOS_SQL };
+module.exports = { generarMaestro, normalizarCodigoTramo, CALICATAS_SQL, ENSAYOS_SQL };
