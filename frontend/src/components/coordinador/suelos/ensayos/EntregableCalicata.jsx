@@ -4,6 +4,8 @@ import { useParams } from "react-router-dom";
 import { useAuth } from "../../../../data/contexts/AuthContext";
 import VisorResultados from "./secciones/VisorResultados";
 import VisorGraficos from "./secciones/VisorGraficos";
+import CBRVariantePanel from "./CBRVariantePanel";
+import { esVarianteCBR } from "./cbrVariantes";
 import "./EntregableCalicata.css";
 
 const filasFicha = (value, prefix = "") => Object.entries(value || {}).flatMap(([key, entry]) => {
@@ -143,8 +145,11 @@ export default function EntregableCalicata() {
           {estrato.ensayos?.map((ensayo) => (
             <article key={ensayo.id} className="entregable-ensayo">
               <h3>{ensayo.tipo_ensayo_descripcion || ensayo.config_key} · Ensayo #{ensayo.id}</h3>
-              <VisorResultados config={ensayo.config?.resultsConfig} data={ensayo.resultado || {}} />
-              {ensayo.config?.graficosConfig && <VisorGraficos isPrintMode graficosConfig={ensayo.config.graficosConfig}
+              {ensayo.config?.tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(ensayo.datos_ensayo) && <p>Código: {ensayo.codigo_ensayo || ensayo.id} · Calicata: {progresiva.calicata || progresiva.codigo || 'Pendiente'} · Estrato: {estrato.nombre || estrato.id}.</p>}
+              {ensayo.config?.tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(ensayo.datos_ensayo) ? (
+                <CBRVariantePanel data={ensayo.datos_ensayo || {}} soloResultados />
+              ) : <VisorResultados config={ensayo.config?.resultsConfig} data={ensayo.resultado || {}} />}
+              {!(ensayo.config?.tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(ensayo.datos_ensayo)) && ensayo.config?.graficosConfig && <VisorGraficos isPrintMode graficosConfig={ensayo.config.graficosConfig}
                 resultados={ensayo.resultado || {}} formData={ensayo.datos_ensayo || {}} tableConfig={ensayo.config.tableConfig} />}
             </article>
           ))}

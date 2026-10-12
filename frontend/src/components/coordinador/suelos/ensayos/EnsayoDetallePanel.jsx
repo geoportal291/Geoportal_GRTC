@@ -10,6 +10,8 @@ import EnsayoFormulario from "./EnsayoFormulario.jsx";
 import VisorResultados from "./secciones/VisorResultados.jsx";
 import VisorGraficos from "./secciones/VisorGraficos.jsx";
 import { calcularResultados } from "./ensayos.calculos.js";
+import CBRVariantePanel from "./CBRVariantePanel";
+import { esVarianteCBR } from "./cbrVariantes";
 
 Chart.register(...registerables);
 
@@ -1263,14 +1265,23 @@ export default function EnsayoDetallePanel({
             data={formData}
             onInputChange={handleInputChange}
             resultados={resultados}
-            formConfig={formConfig}
-            tableConfig={tableConfig}
+            formConfig={tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(formData) ? { ...formConfig, tables: [] } : formConfig}
+            tableConfig={tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(formData) ? { ...tableConfig, tables: [] } : tableConfig}
           />
         )}
-        {activeTab === "resultados" && (
+        {activeTab === "formulario" && tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(formData) && (
+          <CBRVariantePanel data={formData} onInputChange={handleInputChange} />
+        )}
+        {activeTab === "resultados" && tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(formData) && (
+          <CBRVariantePanel data={formData} soloResultados />
+        )}
+        {activeTab === "resultados" && !(tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(formData)) && (
           <VisorResultados config={resultsConfig} data={resultados} />
         )}
-        {activeTab === "graficos" && (
+        {activeTab === "graficos" && tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(formData) && (
+          <CBRVariantePanel data={formData} soloResultados />
+        )}
+        {activeTab === "graficos" && !(tableConfig?.procedimiento_cbr_variantes && esVarianteCBR(formData)) && (
           <VisorGraficos
             graficosConfig={graficosConfig}
             resultados={resultados}

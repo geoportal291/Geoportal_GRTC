@@ -1,6 +1,7 @@
 /* eslint-disable no-restricted-globals */
 import { create, all } from 'mathjs';
 import { evaluarProctorABC } from './proctorABC';
+import { calcularCBRVariante, esVarianteCBR } from './cbrVariantes';
 
 const math = create(all);
 
@@ -736,6 +737,9 @@ function clasificarAashto(p10Input, p40Input, p200Input, llInput, ipInput) {
 
 // --- FUNCIÓN EXPORTADA PRINCIPAL (ADAPTADOR) ---
 export function calcularResultados(calculationConfig, inputData, tableConfig = null) {
+    if (tableConfig?.procedimiento_cbr_variantes === true && esVarianteCBR(inputData)) {
+        return { results: { cbr_variante: calcularCBRVariante(inputData) } };
+    }
     if (!calculationConfig || Object.keys(calculationConfig).length === 0) {
         return {};
     }

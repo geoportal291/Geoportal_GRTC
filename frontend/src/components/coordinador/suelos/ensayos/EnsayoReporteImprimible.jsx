@@ -4,6 +4,8 @@ import axios from "axios";
 import alertify from "alertifyjs";
 import { calcularResultados } from "./ensayos.calculos.js";
 import VisorGraficos from "./secciones/VisorGraficos.jsx";
+import CBRVariantePanel from "./CBRVariantePanel";
+import { esVarianteCBR } from "./cbrVariantes";
 import "./EnsayoReporteImprimible.css";
 
 // Importación de base de datos local de ubigeo para mapeo de alta fidelidad
@@ -1501,6 +1503,16 @@ export default function EnsayoReporteImprimible() {
               } = item;
 
               const isAbsoluteLastPage = idx === allPagesToRender.length - 1;
+              if (currentTableConfig?.procedimiento_cbr_variantes && esVarianteCBR(currentFormData)) {
+                if (pageIndex !== 0) return null;
+                return <section key={idx} id={`page-sheet-${idx}`} className="cbr-variante-informe">
+                  <h1>Informe CBR por variante</h1>
+                  <p>{ensayo.proyecto_nombre} · {ensayo.tramo_nombre} · {ensayo.nombre_ensayo || ensayo.codigo_ensayo}</p>
+                  <p>Código: {ensayo.codigo_ensayo || ensayo.codigo_generado || ensayo.id} · Calicata: {ensayo.calicata || ensayo.progresiva_nombre || ensayo.progresiva_codigo || 'Pendiente'} · Estrato: {ensayo.estrato_nombre || ensayo.estrato_orden || 'Pendiente'}.</p>
+                  <p>Datos guardados, calibración explícita y corrección de origen declarada.</p>
+                  <CBRVariantePanel data={currentFormData || {}} soloResultados />
+                </section>;
+              }
               const isLastPageOfEnsayo = pageIndex === totalPages - 1;
 
               // El header siempre se muestra (fallback global si la página no define uno propio)

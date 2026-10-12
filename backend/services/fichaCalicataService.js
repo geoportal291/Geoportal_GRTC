@@ -16,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const clasificacionSueloService = require('./clasificacionSueloService');
+const { requiereInformeCbrVariante } = require('./reporteExcelService');
 
 const SCRIPT_PY = path.join(__dirname, '..', 'python_worker', 'ficha_calicata_excel.py');
 
@@ -63,7 +64,7 @@ async function getFicha(estratoId) {
 
     // Ensayos con resultado del estrato
     const ensayosRes = await db.query(
-        `SELECT ens.id, ens.resultado, ens.fecha, te.config_key
+        `SELECT ens.id, ens.resultado, ens.datos_formulario, ens.fecha, te.config_key
          FROM ensayos ens
          LEFT JOIN tipo_ensayo te ON ens.tipo_ensayo = te.id
          WHERE ens.estrato_id = $1
@@ -89,7 +90,9 @@ async function getFicha(estratoId) {
     // CBR: diseño = mayor CBR final de los moldes; expansión y absorción = mayores
     let cbr = null;
     const ensCbr = primero('cbr');
-    if (ensCbr) {
+    if (ensCbr && requiereInformeCbrVariante(ensCbr)) {
+        clas.advertencias.push('El CBR de variante se muestra en el panel de resultados del ensayo; no se mezcla con el resumen CBR estándar de la ficha.');
+    } else if (ensCbr) {
         const r = ensCbr.resultado.results || {};
         const finales = [1, 2, 3].map((i) => num(r[`m${i}`]?.cbr_final));
         cbr = {

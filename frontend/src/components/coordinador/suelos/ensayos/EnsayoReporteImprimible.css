@@ -1429,3 +1429,10 @@
   opacity: 0.6;
   cursor: wait;
 }
+
+.cbr-variante-informe { max-width: 210mm; margin: 20px auto; padding: 15mm; background: white; color: #172b3a; }
+@media print {
+  .cbr-variante-informe { max-width: none; padding: 0; margin: 0; break-before: page; }
+  .cbr-variante-informe h3, .cbr-variante-informe h4 { break-after: avoid; }
+  .cbr-variante-informe tr, .cbr-variante-informe figure { break-inside: avoid; }
+}

@@ -39,6 +39,15 @@ const NOMBRE_TIPO = {
 
 const SCRIPT_PY = path.join(__dirname, "..", "python_worker", "excel_reporte.py");
 
+function varianteCbr(datos = {}) {
+    return String(datos.general_fields?.variante_cbr ?? datos['general_fields.variante_cbr'] ?? '')
+        .trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function requiereInformeCbrVariante(ensayo) {
+    return ensayo.config_key === 'cbr' && !['', 'estandar', 'standard'].includes(varianteCbr(ensayo.datos_formulario || ensayo.datos_ensayo));
+}
+
 let pythonCache = null;
 
 let ubigeoCache = null;
@@ -185,6 +194,12 @@ async function generarInformeExcel(req, res) {
             return res.status(404).json({ error: "Ensayo no encontrado" });
         }
         const configKey = ensayo.config_key;
+        if (requiereInformeCbrVariante(ensayo)) {
+            return res.status(422).json({
+                error: 'El informe Excel individual de esta variante CBR requiere su formato específico. Consulte los resultados en la plataforma; no se generará un informe estándar con datos de otra variante.',
+                code: 'CBR_VARIANTE_INFORME_PENDIENTE',
+            });
+        }
         const plantillaNombre = PLANTILLAS[configKey];
         if (!plantillaNombre) {
             return res.status(400).json({
@@ -240,4 +255,4 @@ async function generarInformeExcel(req, res) {
     }
 }
 
-module.exports = { generarInformeExcel };
+module.exports = { generarInformeExcel, varianteCbr, requiereInformeCbrVariante };

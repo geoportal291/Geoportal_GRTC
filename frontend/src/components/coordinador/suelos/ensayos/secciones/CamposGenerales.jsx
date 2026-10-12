@@ -10,7 +10,7 @@ const CamposGenerales = ({ seccion, data, onInputChange, resultados }) => (
         const isDisabled = field.disabled || field.input_config?.disabled;
 
         // Determinar el valor a mostrar. Si es de sólo lectura o calculado, priorizar resultados
-        let displayValue = data.general_fields?.[field.key] ?? '';
+        let displayValue = data.general_fields?.[field.key] ?? data[fieldName] ?? '';
         if (isReadOnly) {
           if (resultados?.general_fields?.[field.key] !== undefined && resultados?.general_fields?.[field.key] !== null) {
             displayValue = resultados.general_fields[field.key];
@@ -36,6 +36,10 @@ const CamposGenerales = ({ seccion, data, onInputChange, resultados }) => (
                   disabled={isDisabled}
                 >
                   <option value="">{field.input_config?.placeholder || 'Seleccione'}</option>
+                  {displayValue !== '' && !(field.input_config?.options || []).some((option) =>
+                    String(typeof option === 'object' ? option.value : option) === String(displayValue)) && (
+                    <option value={displayValue}>{String(displayValue)} (valor guardado)</option>
+                  )}
                   {(field.input_config?.options || []).map((option) => {
                     const optionValue = typeof option === 'object' ? option.value : option;
                     const optionLabel = typeof option === 'object' ? option.label : option;

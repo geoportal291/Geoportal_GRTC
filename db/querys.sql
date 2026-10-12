@@ -1900,3 +1900,46 @@ SET config_tabla = jsonb_set(jsonb_set(config_tabla, '{general_fields}',
     {"name":"results.proctor_abc.advertencia","label":"Validación del procedimiento"}
   ]}]'::jsonb)
 WHERE config_key='proctor' AND NOT COALESCE((config_tabla->>'procedimiento_proctor_abc')::boolean,false);
+
+-- 2026-10-12 08:57 America/Lima - Workflow seguro 054: respaldo JSON local antes del UPDATE; no ejecutado remotamente.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '30s';
+SELECT * FROM tipo_ensayo WHERE config_key = $1 FOR UPDATE;
+-- El helper aplica la 054 ya registrada arriba, verifica resultado y reaplica para comprobar idempotencia.
+-- Cierre exclusivo según resultado de verificación: COMMIT o ROLLBACK.
+COMMIT;
+ROLLBACK;
+-- 2026-10-12 08:58 America/Lima - CBR variantes: selector y motor V1 de capturas separadas, no ejecutada.
+-- Preserva datos y resultados históricos. Requiere frontend/worker compatibles antes de aplicar.
+UPDATE tipo_ensayo
+SET config_tabla = jsonb_set(
+  jsonb_set(config_tabla,'{general_fields}',
+    COALESCE((SELECT jsonb_agg(CASE WHEN field->>'key'='variante_cbr'
+      THEN field || '{"type":"text","label":"Procedimiento CBR","input_config":{"control":"select","options":["Estándar","Anillo","Inalterada","A25"]}}'::jsonb
+      ELSE field END ORDER BY position)
+      FROM jsonb_array_elements(COALESCE(config_tabla->'general_fields','[]'::jsonb)) WITH ORDINALITY AS item(field,position)), '[]'::jsonb)),
+  '{procedimiento_cbr_variantes}','true'::jsonb)
+WHERE config_key='cbr' AND NOT COALESCE((config_tabla->>'procedimiento_cbr_variantes')::boolean,false);
+
+-- 2026-10-12 09:05 America/Lima - CBR variantes: selector y motor V1 de capturas separadas, no ejecutada.
+-- Preserva datos y resultados históricos. Requiere frontend/worker compatibles antes de aplicar.
+UPDATE tipo_ensayo
+SET config_tabla = jsonb_set(
+  jsonb_set(config_tabla,'{general_fields}',
+    COALESCE((SELECT jsonb_agg(CASE WHEN field->>'key'='variante_cbr'
+      THEN field || '{"type":"text","label":"Procedimiento CBR","input_config":{"control":"select","options":["Estándar","Anillo","Inalterada","A25"]}}'::jsonb
+      ELSE field END ORDER BY position)
+      FROM jsonb_array_elements(COALESCE(config_tabla->'general_fields','[]'::jsonb)) WITH ORDINALITY AS item(field,position)), '[]'::jsonb)),
+  '{procedimiento_cbr_variantes}','true'::jsonb)
+WHERE config_key='cbr' AND NOT COALESCE((config_tabla->>'procedimiento_cbr_variantes')::boolean,false)
+AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(config_tabla->'general_fields','[]'::jsonb)) field
+ WHERE field->>'key'='variante_cbr');
+
+-- 2026-10-12 09:03 America/Lima - Ficha: identificar variante con datos originales; no usar resumen estándar para variante. No ejecutada remotamente.
+SELECT ens.id, ens.resultado, ens.datos_formulario, ens.fecha, te.config_key
+FROM ensayos ens LEFT JOIN tipo_ensayo te ON ens.tipo_ensayo = te.id
+WHERE ens.estrato_id = $1
+ORDER BY ens.fecha DESC NULLS LAST, ens.id DESC;
+-- 2026-10-12 09:10 America/Lima - Helper 054/055: consulta parametrizada compartida; $1 proctor o cbr por whitelist. No ejecutada remotamente.
+SELECT * FROM tipo_ensayo WHERE config_key = $1 FOR UPDATE;
