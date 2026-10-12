@@ -20,7 +20,9 @@ primary_region = 'gru'
 [[vm]]
   # 8 GB: el worker Python parsea LandXML grandes en RAM (pico ~6 GB con archivos
   # de cientos de MB); con 4 GB el kernel mataba el proceso (OOM → socket hang up).
-  # Revertir a 4 GB si el uso baja: size = 'shared-cpu-2x'
-  size = 'shared-cpu-4x'
+  # La RAM debe ser explícita: shared-cpu-4x por sí solo no asigna 8 GB.
+  cpu_kind = 'shared'
+  cpus = 4
+  memory_mb = 8192
 
 

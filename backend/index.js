@@ -32,6 +32,11 @@ const FormData = require('form-data');
 const db = require('./conexion');
 const distritosService = require('./services/distritosService');
 const ensayosService = require('./services/ensayosService');
+const {
+    obtenerProyectosPermitidos,
+    crearMiddlewareLecturaEnsayo,
+    filtrarEnsayosPermitidos
+} = require('./services/ensayosAccesoService');
 const granulometriaService = require('./services/granulometriaService');
 const limiteLiquidoService = require('./services/limiteLiquidoService');
 const limitePlasticoService = require('./services/limitePlasticoService');
@@ -1589,35 +1594,41 @@ const handleGetEnsayos = async (req, res) => {
 app.get('/ensayos', handleGetEnsayos);
 app.get('/api/ensayos', authenticateToken, handleGetEnsayos);
 
+// Valida el proyecto real del estrato (progresiva, cantera o fuente de agua).
+// La consulta de autorización no rellena ni modifica ensayos históricos.
+const autorizarLecturaEnsayo = crearMiddlewareLecturaEnsayo({
+    obtenerDetalleEnsayo: ensayosService.getEnsayoDetailsById,
+    buscarProyectosAsignados: proyectosService.getUserAssignedProjects
+});
+
 // GET /api/ensayos/details - Nueva ruta para obtener detalles completos de ensayos
-app.get('/api/ensayos/details', async (req, res) => {
+app.get('/api/ensayos/details', authenticateToken, async (req, res) => {
     try {
-        const ensayosDetails = await ensayosService.getEnsayosDetails();
-        res.json(ensayosDetails);
+        const proyectosPermitidos = await obtenerProyectosPermitidos(
+            req.user, proyectosService.getUserAssignedProjects
+        );
+        if (proyectosPermitidos !== null && proyectosPermitidos.size === 0) {
+            return res.json([]);
+        }
+
+        const ensayosDetails = await ensayosService.getEnsayosDetails({ skipBackfill: true });
+        const visibles = await filtrarEnsayosPermitidos(
+            ensayosDetails, proyectosPermitidos, ensayosService.getEnsayoDetailsById
+        );
+        res.json(visibles);
     } catch (err) {
         console.error('Error al obtener detalles de ensayos:', err);
-        res.status(500).json({ error: 'Error al obtener detalles de ensayos', details: err.message });
+        res.status(500).json({ error: 'Error al obtener detalles de ensayos' });
     }
 });
 
 // Get a single assay by ID with all details
-app.get('/api/ensayos/details/:id', async (req, res) => {
-    const { id } = req.params;
-    try {
-        const ensayoDetails = await ensayosService.getEnsayoDetailsById(id);
-        if (ensayoDetails) {
-            res.json(ensayoDetails);
-        } else {
-            res.status(404).json({ error: 'Ensayo no encontrado' });
-        }
-    } catch (err) {
-        console.error(`Error al obtener detalles para el ensayo ${id}:`, err);
-        res.status(500).json({ error: 'Error al obtener detalles del ensayo', details: err.message });
-    }
+app.get('/api/ensayos/details/:id', authenticateToken, autorizarLecturaEnsayo, (req, res) => {
+    res.json(req.ensayoAutorizado);
 });
 
 // Informe Excel (.xlsm con macros) del ensayo — replica el formato del reporte PDF
-app.get('/api/ensayos/:id/reporte-excel', async (req, res) => {
+app.get('/api/ensayos/:id/reporte-excel', authenticateToken, autorizarLecturaEnsayo, async (req, res) => {
     try {
         const { generarInformeExcel } = require('./services/reporteExcelService');
         await generarInformeExcel(req, res);

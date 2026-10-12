@@ -1646,7 +1646,7 @@ const bulkDeleteEnsayos = async (ids) => {
     }
 };
 
-const getEnsayoDetailsById = async (id) => {
+const getEnsayoDetailsById = async (id, { skipBackfill = false, omitProctorGranulometria = false } = {}) => {
     console.log(`[DEBUG] getEnsayoDetailsById called for ID: ${id}`);
     try {
         const result = await db.query(`
@@ -1746,10 +1746,10 @@ const getEnsayoDetailsById = async (id) => {
         `, [id]);
         const row = result.rows[0];
         if (!row) return null;
-        const hydratedRow = await ensureEnsayoDerivedFields(row, db);
+        const hydratedRow = skipBackfill ? row : await ensureEnsayoDerivedFields(row, db);
 
         let proctorGranulometria = null;
-        if (hydratedRow.config_key === 'proctor' && hydratedRow.estrato_id) {
+        if (!omitProctorGranulometria && hydratedRow.config_key === 'proctor' && hydratedRow.estrato_id) {
             const granulometrias = await db.query(`
                 SELECT ens.id, ens.resultado
                 FROM ensayos ens
@@ -1930,7 +1930,7 @@ const createOrUpdateFullAssay = async (id, data) => {
     }
 };
 
-const getEnsayosDetails = async () => {
+const getEnsayosDetails = async ({ skipBackfill = false } = {}) => {
     console.log('[DEBUG] getEnsayosDetails called');
     try {
         const result = await db.query(`
@@ -1948,7 +1948,7 @@ const getEnsayosDetails = async () => {
         `);
         const rows = [];
         for (const row of result.rows) {
-            rows.push(await ensureEnsayoDerivedFields(row, db));
+            rows.push(skipBackfill ? row : await ensureEnsayoDerivedFields(row, db));
         }
         return rows;
     } catch (error) {

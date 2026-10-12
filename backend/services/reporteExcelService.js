@@ -189,7 +189,8 @@ function limpiar(ruta) {
 async function generarInformeExcel(req, res) {
     const ensayoId = req.params.id;
     try {
-        const ensayo = await require("./ensayosService").getEnsayoDetailsById(ensayoId);
+        const ensayo = req.ensayoAutorizado
+            || await require("./ensayosService").getEnsayoDetailsById(ensayoId);
         if (!ensayo) {
             return res.status(404).json({ error: "Ensayo no encontrado" });
         }

@@ -183,7 +183,9 @@ def construir():
             (f"datos.tables.datos_ensayo.m{n}.agua_incrementada", f"{col}{f_agua_inc}", "numero", FMT_PESO),
         ]
         ws[f"{col}{f_suelo_hum}"] = f"=IF(COUNT({col}{f_molde}:{col}{f_molde_suelo})=2,{col}{f_molde_suelo}-{col}{f_molde},\"\")"
-        ws[f"{col}{f_vol}"] = '=IF(N($I$17)>0,$I$17,2124)'
+        # El volumen sólo procede de las dimensiones reales del molde.
+        # Un valor por defecto inventaría densidades y MDS/OCH.
+        ws[f"{col}{f_vol}"] = '=IF(AND(ISNUMBER($I$17),$I$17>0),$I$17,"")'
         ws[f"{col}{f_dens_hum}"] = (f"=IF(AND(ISNUMBER({col}{f_suelo_hum}),N({col}{f_vol})>0),"
                                     f"IFERROR({col}{f_suelo_hum}/{col}{f_vol},0),\"\")")
     ws.row_dimensions[f_datos[5] + 1].height = 6
@@ -268,6 +270,8 @@ def construir():
     ws[f"K{r2}"] = f'=UPPER(TRIM(IF(C{r2}="","AUTOMATICO",C{r2})))'
     ws[f"L{r2}"] = (f'=IF(COUNT(C{r1},E{r1},G{r1})<3,'
                     f'"Se requieren retenidos válidos en Nº 4, 3/8 y 3/4.",'
+                    f'IF(OR(MIN(C{r1},E{r1},G{r1})<0,MAX(C{r1},E{r1},G{r1})>100),'
+                    f'"Los retenidos deben estar entre 0 y 100%.",'
                     f'IF(OR(G{r1}>E{r1},E{r1}>C{r1}),'
                     f'"Los retenidos acumulados no son coherentes con el orden de los tamices.",'
                     f'IF(G{r1}>30,'
@@ -280,7 +284,7 @@ def construir():
                     f'"El método especificado no cumple la gradación requerida por MTC E 115.",'
                     f'IF(OR(K{r2}="AUTOMATICO",K{r2}="AUTOMÁTICO"),'
                     f'"Método recomendado por gradación; prevalece la especificación del material.",'
-                    f'"Método especificado compatible con la gradación.")))))))')
+                    f'"Método especificado compatible con la gradación."))))))))')
     ws[f"M{r2}"] = (f'=IF(OR(L{r2}="Método recomendado por gradación; prevalece la '
                     f'especificación del material.",L{r2}="Método especificado compatible '
                     f'con la gradación."),'

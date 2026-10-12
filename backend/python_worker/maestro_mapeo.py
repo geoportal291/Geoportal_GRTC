@@ -179,3 +179,7 @@ PENDIENTES = {
 ANEXOS_VARIANTES = {'cbrvar_anillo': ('Cbr (ANILLO)', None, 'CBR Anillo'),
                    'cbrvar_inalterada': ('Cbr(inalterado)', None, 'CBR Inalterado'),
                    'cbrvar_a25': ('Cbr_A25', None, 'CBR A25')}
+
+# Proctor A/B/C se presenta en una ficha independiente con cálculos vivos:
+# F_PR original carece de selector de método y no debe simular un ABC.
+ANEXOS_PROCTOR = {'proctorvar_abc': (None, None, 'Proctor ABC')}

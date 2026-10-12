@@ -9,6 +9,32 @@
 **/Include/**
 **/__pycache__/**
 
+# Credenciales, archivos locales de Fly y temporales de despliegue
+.env
+.env.*
+**/.env
+**/.env.*
+.fly-temp
+.fly-temp/**
+**/.fly-temp/**
+
+# Registros y respaldos que no deben copiarse a la imagen
+logs
+logs/**
+**/logs/**
+**/*.log
+**/*.log.*
+**/*.bak
+**/*.bak.*
+**/*.backup
+**/*.backup.*
+**/*.dump
+**/*.dump.*
+**/*.sql
+**/*.sql.gz
+**/*.tar
+**/*.tar.gz
+
 # Bloqueo por extensión (Binarios de Windows que pesan mucho)
 **/*.dll
 **/*.lib
@@ -22,6 +48,8 @@
 **/images/**
 **/storage/**
 **/backups/**
+backups
+backups/**
 **/*.zip
 **/*.rar
 **/*.7z

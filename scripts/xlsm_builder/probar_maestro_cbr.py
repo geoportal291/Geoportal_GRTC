@@ -51,7 +51,12 @@ def main():
         result=subprocess.run([sys.executable,str(WORKER),'--payload',str(src),'--output',str(out),'--plantilla',str(PLANTILLA)],capture_output=True,text=True,check=True)
         variant_report=json.loads(result.stdout)
         assert variant_report['integrados']==8 and variant_report['omitidos']==10,variant_report
-        assert len(variant_report['tipos_pendientes'])==6,variant_report
+        # Los cuatro Proctor históricos no verificables comparten ahora una
+        # categoría pendiente única; cada ID conserva su aviso independiente.
+        assert set(variant_report['tipos_pendientes'])=={
+            'CBR Anillo','CBR Inalterada','CBR A25','Proctor ABC'},variant_report
+        for id_pendiente in [530,531,532,541]:
+            assert any(f'Ensayo {id_pendiente} omitido:' in aviso for aviso in variant_report['avisos']),id_pendiente
         with ZipFile(out) as z,ZipFile(PLANTILLA) as base:
             routes=ruta_hojas(z)
             def cell(sheet,ref): return E.fromstring(z.read(routes[sheet])).find(f'.//{{{NS_MAIN}}}c[@r="{ref}"]')
