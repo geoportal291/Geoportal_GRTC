@@ -29,7 +29,31 @@ Frontend (botón "Informe Excel")
 
 ## Regenerar las plantillas (solo si cambia el formato)
 
-Requiere **Microsoft Excel** instalado (para incrustar el proyecto VBA) y Python + openpyxl:
+### Proctor solamente: procedimiento seguro y reproducible
+
+Python + openpyxl reconstruyen la base; `regenerar_proctor_vba.py` incorpora el proyecto VBA existente mediante ZIP, sin Excel, sin ejecutar macros y sin modificar el registro. El hash esperado es del **vbaProject.bin** del donante, no del archivo completo. El helper sólo admite el contrato Proctor ABC y hojas coincidentes. Preserva los componentes/firma del VBA y las partes base salvo tipos/relación VBA y codeNames asociados. No demuestra ejecución de macros ni validación criptográfica de una firma.
+
+```powershell
+# Respaldar ambos archivos ANTES de reconstruir la base.
+$proctorRespaldo = Join-Path $env:TEMP ('grtc-proctor-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $proctorRespaldo | Out-Null
+Copy-Item -LiteralPath 'backend/templates/base/base_proctor.xlsx' -Destination $proctorRespaldo
+Copy-Item -LiteralPath 'backend/templates/informe_proctor.xlsm' -Destination $proctorRespaldo
+python scripts/xlsm_builder/construir_proctor.py
+
+# Hash del VBA revisado y conservado en la plantilla Proctor actual (13/10/2026).
+# Si cambia el VBA, revisar el donante y actualizar conscientemente este valor.
+python scripts/xlsm_builder/regenerar_proctor_vba.py --base backend/templates/base/base_proctor.xlsx --donante "$proctorRespaldo/informe_proctor.xlsm" --salida backend/templates/informe_proctor.xlsm --vba-sha256 fc1b89e491ba49ad14bf461a1e1a4542e193f788db123b5bc6594e7a61911059
+
+python -m unittest scripts/xlsm_builder/test_regenerar_proctor_vba.py -v
+python -m unittest scripts/xlsm_builder/test_construir_proctor.py -v
+```
+
+La salida se construye y valida en un temporal del directorio destino, y sólo después se reemplaza atómicamente. Si falla el hash, el ZIP o el reemplazo, la salida anterior no se sustituye. No permite usar base/donante como salida: el respaldo donante explícito es obligatorio para regenerar la plantilla vigente. Conservar el respaldo hasta QA. Antes de publicar, validar el flujo `excel_reporte.py` con payloads sintéticos A/B/C y abrir las salidas en Excel sólo lectura, `AutomationSecurity=3`, `EnableEvents=False`, sin guardar. Verificar fórmulas, curvas y configuración de impresión; no habilitar macros ni cambiar seguridad para esta comprobación.
+
+### Flujo histórico conjunto (no usar para actualizar sólo Proctor)
+
+El script histórico siguiente sobrescribe todas las plantillas y modifica `AccessVBOM` en HKCU. Se conserva como referencia, **no es el procedimiento de actualización Proctor ni debe ejecutarse sin autorización explícita para ese alcance y cambio de seguridad**. Requiere Microsoft Excel instalado y Python + openpyxl:
 
 ```powershell
 # 1) reconstruir las bases .xlsx (formato + fórmulas + gráficos)
