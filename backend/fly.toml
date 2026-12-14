@@ -3,8 +3,8 @@
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 #
 
-app = 'geoportal-backend-octubre-0b2x'
-primary_region = 'gru'
+app = 'geoportal-backend-octubre-0b2x-yv3d-w0mi'
+primary_region = 'iad'
 
 [http_service]
   internal_port = 5000

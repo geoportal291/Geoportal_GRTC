@@ -6,7 +6,7 @@
  *   3. Exponer progreso de carga en tiempo real
  *   4. Devolver los datos de malla listos para renderizar
  */
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 const API_BASE = process.env.REACT_APP_API_BASE || process.env.REACT_APP_API_URL || 'https://backendgeoportal.fly.dev';
 
@@ -15,8 +15,12 @@ const API_BASE = process.env.REACT_APP_API_BASE || process.env.REACT_APP_API_URL
  * Devuelve una Promise que resuelve con { rawVertices, rawIndicesTriangulos, rawMinZ, rawMaxZ }
  * y llama a onProgress(percent) durante el parseo.
  */
-function parseObjWithWorker(objData, projectZone, onProgress) {
+function parseObjWithWorker(objData, projectZone, onProgress, signal) {
     return new Promise((resolve, reject) => {
+        if (signal.aborted) {
+            reject(new DOMException('Carga cancelada', 'AbortError'));
+            return;
+        }
         let worker;
         try {
             worker = new Worker(
@@ -30,25 +34,42 @@ function parseObjWithWorker(objData, projectZone, onProgress) {
             return;
         }
 
+        const cleanup = () => {
+            signal.removeEventListener('abort', onAbort);
+            worker.onmessage = null;
+            worker.onerror = null;
+            worker.terminate();
+        };
+        const onAbort = () => {
+            cleanup();
+            reject(new DOMException('Carga cancelada', 'AbortError'));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+
         worker.onmessage = (event) => {
             const { type, payload } = event.data;
             if (type === 'PROGRESS' && onProgress) {
                 onProgress(payload.percent);
             } else if (type === 'DONE') {
-                worker.terminate();
+                cleanup();
                 resolve(payload);
             } else if (type === 'ERROR') {
-                worker.terminate();
+                cleanup();
                 reject(new Error(payload.message));
             }
         };
 
         worker.onerror = (err) => {
-            worker.terminate();
+            cleanup();
             reject(err);
         };
 
-        worker.postMessage({ type: 'PARSE', payload: { objData, projectZone } });
+        try {
+            worker.postMessage({ type: 'PARSE', payload: { objData, projectZone } });
+        } catch (error) {
+            cleanup();
+            reject(error);
+        }
     });
 }
 
@@ -62,6 +83,11 @@ function parseObjSync(objData, projectZone, processCoordinates, utmToWgs84) {
     const rawIndicesTriangulos = [];
     let minZ = Infinity;
     let maxZ = -Infinity;
+
+    // Conversión UTM→WGS84 ANCLADA: proj4 exacto en anclajes y aproximación local
+    // lineal entre ellos (ver objParser.worker.js). proj4 por vértice tardaba minutos.
+    let ancla = null;
+    let vertexCount = 0;
     let lastWgs = null;
 
     const lines = objData.split('\n');
@@ -73,12 +99,22 @@ function parseObjSync(objData, projectZone, processCoordinates, utmToWgs84) {
             const vy = parseFloat(parts[1]);
             const vz = parseFloat(parts[3]);
             const coords = processCoordinates(vx, vy, projectZone);
-            // utmToWgs84 puede devolver null (coordenada inválida): se reutiliza la última
-            // conversión válida para NO romper el orden/indexado de vértices del OBJ.
-            const wgs = utmToWgs84(coords.x, coords.y, projectZone) || lastWgs;
-            if (wgs) lastWgs = wgs;
-            const lon = wgs ? wgs.lon : 0;
-            const lat = wgs ? wgs.lat : 0;
+
+            let lon;
+            let lat;
+            if (ancla === null || vertexCount % 200000 === 0) {
+                const wgs = utmToWgs84(coords.x, coords.y, projectZone) || lastWgs;
+                if (wgs) lastWgs = wgs;
+                ancla = { x0: coords.x, y0: coords.y, lon0: wgs ? wgs.lon : 0, lat0: wgs ? wgs.lat : 0 };
+                lon = ancla.lon0;
+                lat = ancla.lat0;
+            } else {
+                lat = ancla.lat0 + (coords.y - ancla.y0) / 110540;
+                const metrosPorLon = 111320 * Math.cos(lat * Math.PI / 180) || 1;
+                lon = ancla.lon0 + (coords.x - ancla.x0) / metrosPorLon;
+            }
+            vertexCount++;
+
             rawVertices.push({ x: coords.x, y: coords.y, z: vz, lon, lat });
             if (vz < minZ) minZ = vz;
             if (vz > maxZ) maxZ = vz;
@@ -98,6 +134,10 @@ function parseObjSync(objData, projectZone, processCoordinates, utmToWgs84) {
 
 export default function useModelLoader({ userToken, processCoordinates, utmToWgs84 }) {
     const abortRef = useRef(null);
+
+    useEffect(() => () => {
+        abortRef.current?.abort();
+    }, []);
 
     /**
      * Descarga el OBJ del servidor y lo parsea (Worker primero, sync como fallback).
@@ -149,7 +189,21 @@ export default function useModelLoader({ userToken, processCoordinates, utmToWgs
                     resp = null;
                 }
                 if (intento < RETRY_DELAYS_MS.length) {
-                    await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[intento]));
+                    await new Promise((resolve, reject) => {
+                        if (controller.signal.aborted) {
+                            reject(new DOMException('Carga cancelada', 'AbortError'));
+                            return;
+                        }
+                        const onAbort = () => {
+                            clearTimeout(timer);
+                            reject(new DOMException('Carga cancelada', 'AbortError'));
+                        };
+                        const timer = setTimeout(() => {
+                            controller.signal.removeEventListener('abort', onAbort);
+                            resolve();
+                        }, RETRY_DELAYS_MS[intento]);
+                        controller.signal.addEventListener('abort', onAbort, { once: true });
+                    });
                 }
             }
             if (!resp || !resp.ok) {
@@ -175,10 +229,17 @@ export default function useModelLoader({ userToken, processCoordinates, utmToWgs
                 // Mapear el progreso del worker (0-100) al rango 10-100 de la UI
                 if (onProgress) onProgress(10 + Math.floor(p * 0.9));
             };
-            const result = await parseObjWithWorker(objData, projectZone, workerOnProgress);
+            const result = await parseObjWithWorker(objData, projectZone, workerOnProgress, controller.signal);
             if (onProgress) onProgress(100);
             return result;
         } catch (workerErr) {
+            if (controller.signal.aborted || workerErr.name === 'AbortError') {
+                throw new DOMException('Carga cancelada', 'AbortError');
+            }
+            // Un respaldo síncrono masivo congelaría la interfaz y duplicaría el trabajo.
+            if (objData.length > 2 * 1024 * 1024) {
+                throw new Error('No se pudo procesar este modelo en segundo plano. Recarga la vista para reintentar.');
+            }
             console.warn('[useModelLoader] Worker falló, usando parseo síncrono:', workerErr.message);
             // Fallback síncrono
             const result = parseObjSync(objData, projectZone, processCoordinates, utmToWgs84);

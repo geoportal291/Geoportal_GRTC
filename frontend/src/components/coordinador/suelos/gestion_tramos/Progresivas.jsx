@@ -1,8 +1,15 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { useNavigate, useLocation } from 'react-router-dom';
 import './Progresivas.css';
+import './TramosDashboard.css';
+import './ProgresivasPanel.css';
+import TramoDashboardMap from './TramoDashboardMap';
+import { getProjectTramos, getSelectedTramo } from './tramosDashboardState';
+import useProgresivasPages from './useProgresivasPages';
+import KmlImportsPanel from './KmlImportsPanel';
+import { buildKmlImportPoints } from './kmlImportPoints';
 import alertify from 'alertifyjs';
 import 'alertifyjs/build/css/alertify.min.css';
 import 'alertifyjs/build/css/themes/default.min.css';
@@ -11,7 +18,6 @@ import KmlMapModal from '../mapa/KmlMapModal';
 import ProgresivaImageGalleryModal from './ProgresivaImageGalleryModal';
 import { kml } from '@tmcw/togeojson';
 import { DOMParser } from 'xmldom';
-import { fromLatLon } from 'utm';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 
@@ -43,6 +49,12 @@ const formatNumber = (num) => {
     });
   }
   return num; // Return as is if not a number (e.g., 'N/A')
+};
+
+const formatCoordinate = (value) => {
+  if (value == null || value === '') return 'No registrada';
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toLocaleString('es-PE', { maximumFractionDigits: 2 }) : value;
 };
 
 const PlusIcon = () => (
@@ -216,6 +228,10 @@ const getLadoInitial = (ladoDisplayName) => {
   }
 };
 
+const ProgressPanelSubmodal = ({ children }) => createPortal(
+  <div className="tramos-progress-submodal">{children}</div>, document.body
+);
+
 const Progresivas = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -256,6 +272,25 @@ const Progresivas = () => {
   const [kmlFilePuntos, setKmlFilePuntos] = useState(null); // NEW: State for Puntos KML
   const [isUploadingKmlPuntos, setIsUploadingKmlPuntos] = useState(false); // NEW: State for Puntos KML upload status
   const { progresivas, loading, error, fetchProgresivas: fetchProgresivasFromHook } = useProgresivasData();
+  const [dashboardSelection, setDashboardSelection] = useState(null);
+  const [showTramoSelector, setShowTramoSelector] = useState(false);
+  const [tramoSearch, setTramoSearch] = useState('');
+  const [dashboardCounts, setDashboardCounts] = useState({});
+  const dashboardRevision = useRef(0);
+  const mapRefreshKey = useMemo(() => ++dashboardRevision.current, [progresivas]);
+  const projectTramos = useMemo(() => getProjectTramos(progresivas, selectedProjectId), [progresivas, selectedProjectId]);
+  const dashboardTramo = getSelectedTramo(projectTramos, dashboardSelection, selectedProjectId);
+  const filteredTramos = projectTramos.filter(p => `${p.nombre || ''} ${p.descripcion || ''} ${p.codigo || ''}`.toLocaleLowerCase().includes(tramoSearch.toLocaleLowerCase().trim()));
+  useEffect(() => {
+    setDashboardSelection(null);
+    setShowTramoSelector(false);
+    setTramoSearch('');
+    setSelectedIds([]);
+    setViewingDetails(null);
+  }, [selectedProjectId]);
+  const handleDashboardCount = useCallback((count) => {
+    if (dashboardTramo) setDashboardCounts(previous => ({ ...previous, [`${selectedProjectId}:${dashboardTramo.id}`]: count }));
+  }, [dashboardTramo, selectedProjectId]);
   const [proyectos, setProyectos] = useState([]); const [generatedSubProgresivas, setGeneratedSubProgresivas] = useState([]);
   const [progresivaDetails, setProgresivaDetails] = useState(null);
   const [subProgresivas, setSubProgresivas] = useState([]);
@@ -269,7 +304,6 @@ const Progresivas = () => {
   const [viewingEstratos, setViewingEstratos] = useState(null);
   const [viewingDetails, setViewingDetails] = useState(null); // Added to fix ReferenceError
   const [currentPage, setCurrentPage] = useState(1);
-  const [totalSubProgresivas, setTotalSubProgresivas] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
   const itemsPerPage = 20;
   const [expandedEnsayos, setExpandedEnsayos] = useState({});
@@ -473,6 +507,7 @@ const Progresivas = () => {
           await axios.delete(`${API_URL}/api/progresivas/${editingId}/kml-puntos`, { headers });
           setFormData(prev => ({ ...prev, kml_puntos_filename: null }));
           alertify.success('KML de Puntos eliminado correctamente.');
+          progresivasPage.invalidate();
           fetchProgresivasFromHook();
         } catch (err) {
           console.error("Error deleting KML Puntos", err);
@@ -705,7 +740,8 @@ const Progresivas = () => {
       }
       // --- End KML Upload Logic ---
 
-      fetchProgresivasFromHook();
+      progresivasPage.invalidate();
+          fetchProgresivasFromHook();
       handleCancelEdit();
     } catch (err) {
       setComponentError(err.response?.data?.error || err.message);
@@ -743,6 +779,7 @@ const Progresivas = () => {
           );
           alertify.success('Tramos eliminados.');
 
+          progresivasPage.invalidate();
           fetchProgresivasFromHook();
           setSelectedIds([]);
 
@@ -757,33 +794,12 @@ const Progresivas = () => {
     ).set('labels', { ok: 'Sí', cancel: 'No' });
   };
 
-  const fetchPaginatedSubProgresivas = useCallback(async (progresivaId, page, search = '') => {
-    setIsLoadingAction(true);
-    try {
-      const headers = getAuthHeaders();
-      const res = await axios.get(`${API_URL}/api/progresivas/${progresivaId}/children?page=${page}&limit=${itemsPerPage}&search=${encodeURIComponent(search)}`, { headers });
-      
-      const subProgresivasData = Array.isArray(res.data.data) ? res.data.data : [];
-      const total = res.data.total || 0;
-      
-      const processedSubProgresivas = subProgresivasData.map(subProg => ({
-        ...subProg,
-        estratos_perfil: (subProg.estratos_perfil || []).map(estrato => ({
-          ...estrato,
-          ensayos: estrato.ensayos || []
-        }))
-      }));
-
-      setSubProgresivas(processedSubProgresivas);
-      setTotalSubProgresivas(total);
-    } catch (err) {
-      if (err.message !== 'Token no proporcionado') {
-        setComponentError(err.response?.data?.error || err.message);
-      }
-    } finally {
-      setIsLoadingAction(false);
-    }
-  }, [itemsPerPage]);
+  const progresivasPage = useProgresivasPages({
+    apiUrl: API_URL, projectId: selectedProjectId, tramoId: viewingDetails,
+    page: currentPage, search: searchTerm, limit: itemsPerPage, getAuthHeaders
+  });
+  const totalSubProgresivas = progresivasPage.total;
+  const isLoadingPage = progresivasPage.loading;
 
   const handleViewDetails = (progresiva) => {
     setProgresivaDetails(progresiva);
@@ -791,12 +807,6 @@ const Progresivas = () => {
     setCurrentPage(1);
     setSearchTerm('');
   };
-
-  useEffect(() => {
-    if (viewingDetails) {
-      fetchPaginatedSubProgresivas(viewingDetails, currentPage, searchTerm);
-    }
-  }, [viewingDetails, currentPage, searchTerm, fetchPaginatedSubProgresivas]);
 
   const handleManageProgresiva = (progresiva) => {
     setProgresivaFormData({ ...progresiva, lado: progresiva.lado || '' });
@@ -877,6 +887,7 @@ const Progresivas = () => {
       alertify.success('Progresiva actualizada.');
       setManagingProgresiva(null);
       // Refresh the details view
+      progresivasPage.invalidate();
       handleViewDetails(progresivaDetails);
     } catch (err) {
       setComponentError(err.response?.data?.error || err.message);
@@ -1315,7 +1326,8 @@ const Progresivas = () => {
         alertify.success('Tramo actualizado y ensayos creados correctamente.');
       }
 
-      fetchProgresivasFromHook();
+      progresivasPage.invalidate();
+          fetchProgresivasFromHook();
       handleCancelEdit();
 
     } catch (err) {
@@ -1437,7 +1449,7 @@ const Progresivas = () => {
 
   const handleSelectAll = (e) => {
     if (e.target.checked) {
-      const allIds = progresivas.map(p => p.id);
+      const allIds = projectTramos.filter(p => !p.es_principal).map(p => p.id);
       setSelectedIds(allIds);
     } else {
       setSelectedIds([]);
@@ -1466,6 +1478,7 @@ const Progresivas = () => {
           alertify.success('Trazado KML eliminado correctamente.');
           setFormData(prev => ({ ...prev, kml_filename: null, kml_uploaded_at: null }));
           // Optionally, refresh progresivas data if needed
+          progresivasPage.invalidate();
           fetchProgresivasFromHook();
         } catch (err) {
           console.error('Error al eliminar KML:', err);
@@ -1490,7 +1503,7 @@ const Progresivas = () => {
       return;
     }
 
-    if (!progresivaDetails || !subProgresivas) {
+    if (!progresivaDetails) {
       alertify.error('No hay un tramo activo para asociar los puntos.');
       return;
     }
@@ -1535,264 +1548,63 @@ const Progresivas = () => {
       if (!geojson || !geojson.features) {
         throw new Error('No se encontraron datos geográficos válidos.');
       }
-      console.log(`[DEBUG Import KML] GeoJSON features found: ${geojson.features.length}`);
-
-      // --- LOG DE DIAGNÓSTICO: puntos detectados e intervalo estimado (mediana) ---
-      // Solo lectura del GeoJSON parseado; NO modifica la lógica de importación.
-      let importPointsDetected = 0;
-      const importMetersList = [];
-      geojson.features.forEach(f => {
-        if (f.geometry && f.geometry.type === 'Point') {
-          importPointsDetected++;
-          const importName = f.properties?.name || '';
-          const importClean = importName.trim().replace(/\s/g, '').replace(/km/i, '').replace(/m/i, '');
-          const importM = convertProgresivaToMeters(importClean);
-          if (importM !== null && !isNaN(importM)) importMetersList.push(importM);
-        }
-      });
-      const importUniqueSorted = [...new Set(importMetersList)].sort((a, b) => a - b);
-      let importIntervalo = null;
-      if (importUniqueSorted.length > 1) {
-        const importDiffs = [];
-        for (let i = 1; i < importUniqueSorted.length; i++) importDiffs.push(importUniqueSorted[i] - importUniqueSorted[i - 1]);
-        importDiffs.sort((a, b) => a - b);
-        const importMid = Math.floor(importDiffs.length / 2);
-        importIntervalo = importDiffs.length % 2 === 0 ? Math.round((importDiffs[importMid - 1] + importDiffs[importMid]) / 2) : importDiffs[importMid];
-      }
-      console.log(`[Progresivas][ImportKML] Puntos detectados: ${importPointsDetected} | con progresiva válida: ${importUniqueSorted.length} | intervalo≈${importIntervalo !== null ? importIntervalo + 'm' : 'n/d'}`);
-
-      const updates = [];
-      const newPoints = [];
-      let matchedCount = 0;
-
-      geojson.features.forEach(feature => {
-        if (feature.geometry && feature.geometry.type === 'Point') {
-          const [lon, lat] = feature.geometry.coordinates;
-          const name = feature.properties?.name || '';
-
-          // Mejorar Normalización: "Km 0+100", "0+100.00" -> "0100"
-          const cleanName = name.trim().replace(/\s/g, '').replace(/km/i, '').replace(/m/i, '');
-          // Si tiene decimales como 0+100.00, quitarlos si no son relevantes o parsear
-          // convertProgresivaToMeters maneja "0+100" -> 100.
-            const meters = convertProgresivaToMeters(cleanName);
-            if (meters === null) return; // Skip non-progressive points
-
-            const targetCode = convertMetersToProgresiva(meters);
-
-            console.log(`[DEBUG Import KML] Point: "${name}", Meters: ${meters}, TargetCode: "${targetCode}"`);
-
-            const zoneStr = progresivaDetails.linea || '18L';
-            const zoneNum = parseInt(zoneStr.match(/\d+/)?.[0] || '18', 10);
-            
-            console.log(`[DEBUG UTM] Processing feature: "${name}". Raw coords:`, feature.geometry.coordinates);
-            
-            let este = null;
-            let norte = null;
-            
-            try {
-              const utmCoords = fromLatLon(lat, lon, zoneNum);
-              este = parseFloat(utmCoords.easting.toFixed(6)); // More precision
-              norte = parseFloat(utmCoords.northing.toFixed(6));
-              console.log(`[DEBUG UTM] Sucessful Conversion: Lat: ${lat}, Lon: ${lon}, Zone: ${zoneNum} -> Este: ${este}, Norte: ${norte}`);
-            } catch (utmErr) {
-              console.error(`[DEBUG UTM] Error converting Lat/Lon (${lat}, ${lon}) for Zone ${zoneNum}:`, utmErr);
-              // Fallback to coordinates if they already look like UTM? (Optional)
-            }
-
-            const match = subProgresivas.find(sp => {
-              const spCodeSuffix = String(sp.codigo).split('-').pop(); 
-              const matchFound = (spCodeSuffix === targetCode || sp.codigo === targetCode);
-              if (matchFound) console.log(`[DEBUG Import KML] Match found for ${targetCode} -> ID: ${sp.id}`);
-              return matchFound;
-            });
-
-            if (match) {
-              updates.push({
-                id: match.id,
-                nombre: match.nombre,
-                lado: match.lado,
-                estratos_perfil: match.estratos_perfil,
-                codigo: match.codigo,
-                descripcion: match.descripcion,
-                estado: match.estado,
-                linea: match.linea,
-                coordenada_este: este,
-                coordenada_norte: norte
-              });
-              matchedCount++;
-            } else {
-              // PREPARAR PARA CREACIÓN
-              newPoints.push({
-                proyecto_id: progresivaDetails.proyecto_id,
-                parent_id: progresivaDetails.id,
-                codigo: targetCode,
-                nombre: `KML: ${name || targetCode}`,
-                descripcion: 'Importado desde KML',
-                coordenada_este: este,
-                coordenada_norte: norte,
-                linea: zoneStr,
-                lado: 'C',
-                estado: 'pendiente'
-              });
-            }
-          }
-        });
-
-      console.log(`[DEBUG Import KML] Final Result - Matches: ${updates.length}, New Points: ${newPoints.length}`);
-
-      if (updates.length === 0 && newPoints.length === 0) {
-        alertify.alert('Sin Puntos Procesables', 'No se encontraron puntos en el KML que coincidan con progresivas existentes o que tengan nombres válidos para crear nuevas (ej: "0+100" o "100"). Revise los nombres de los puntos en Google Earth.');
+      const points = buildKmlImportPoints(geojson, progresivaDetails.linea || '18L');
+      if (!points.length) {
+        alertify.warning('No se encontraron puntos con un código de progresiva y coordenadas válidas.');
         return;
       }
-
-      alertify.confirm(
-        'Confirmar Procesamiento KML/KMZ',
-        `Se procesará el archivo: <strong>${file.name}</strong><br/>
-         - <b>Trazado Completo:</b> Se guardará para visualizar en el mapa.<br/>
-         - <b>Actualizaciones:</b> ${matchedCount} (coordenadas de progresivas existentes).<br/>
-         - <b>Nuevas Progresivas:</b> ${newPoints.length} (se crearán en el tramo).<br/><br/>
-         ¿Desea continuar?`,
+      const base = `${API_URL}/api/progresivas/${progresivaDetails.id}`;
+      const availability = await axios.get(`${base}/kml-imports`, { headers: getAuthHeaders() });
+      if (!availability.data.canManage) throw new Error('No tienes permiso para importar puntos en este tramo.');
+      const safeFilename = file.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const tramo = progresivaDetails;
+      alertify.confirm('Importar puntos KML / KMZ',
+        `Archivo: <strong>${safeFilename}</strong><br/>${points.length} puntos válidos.<br/>Se actualizarán únicamente las coordenadas de las progresivas existentes y se registrará el origen de las nuevas. Los estratos, ensayos y fotos se conservarán. El trazado principal se mantendrá.<br/><br/>¿Continuar?`,
         async () => {
-          // Initialize Progress Modal
-          setViewingDetails(null); // Close details view first
+          setViewingDetails(null);
           setProgress(0);
-          setProgressMessage('Iniciando carga...');
+          setProgressMessage('Subiendo archivo de puntos…');
           setShowProgressModal(true);
-          // Remove default alertify loading message since we have our own modal now
-          // const loadingMsg = alertify.message('Subiendo KML y actualizando coordenadas...', 0);
-
           try {
-            const headers = getAuthHeaders();
-            let success = 0;
-
-            // 1. SUBIR EL ARCHIVO KML AL BACKEND (Para visualización)
-            // Progress 0% -> 40% reserved for upload
-            // 1. SUBIR EL ARCHIVO KML AL BACKEND (Para visualización)
-            // NEW LOGIC: Support both Trazado (Line) and Puntos (Points) KMLs.
-            let uploadType = 'trazado';
-            if (progresivaDetails.kml_trazado_id) {
-              console.log('El tramo ya tiene un KML de trazado. Subiendo este archivo como Puntos de Referencia (kml_puntos_id).');
-              uploadType = 'puntos';
-            }
-
-            // Always upload the file, either as main layout or secondary points
-            const formData = new FormData();
-            formData.append('kmlFile', file);
-            formData.append('type', uploadType);
-
-            // Usamos un endpoint específico para el TRAMO (progresiva padre)
-            const uploadRes = await axios.post(`${API_URL}/api/progresivas/${progresivaDetails.id}/upload-kml`, formData, {
-              headers: { ...headers, 'Content-Type': 'multipart/form-data' },
-              onUploadProgress: (progressEvent) => {
-                const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-                // Map 0-100 upload to 0-40 total progress
-                const mappedProgress = Math.round(percentCompleted * 0.4);
-                setProgress(mappedProgress);
-                setProgressMessage(`Subiendo archivo de ${uploadType} (${percentCompleted}%)...`);
-              }
+            const form = new FormData();
+            form.append('kmlFile', file);
+            form.append('type', 'puntos');
+            const uploaded = await axios.post(`${base}/upload-kml`, form, {
+              headers: { ...getAuthHeaders(), 'Content-Type': 'multipart/form-data' },
+              onUploadProgress: event => { if (event.total) setProgress(Math.round(event.loaded * 70 / event.total)); }
             });
-
-            // Actualizar el estado local con la respuesta del backend (nuevos IDs de KML)
-            if (uploadRes.data && uploadRes.data.progresiva) {
-              setProgresivaDetails(prev => ({
-                ...prev,
-                ...uploadRes.data.progresiva
-              }));
-            }
-
-
-            const totalItems = updates.length + newPoints.length;
-            let currentItem = 0;
-
-            // 2. ACTUALIZAR PROGRESIVAS EXISTENTES
-            if (updates.length > 0) {
-              for (const updatedProg of updates) {
-                currentItem++;
-                const currentStepProgress = 40 + Math.round((currentItem / totalItems) * 60);
-                setProgress(currentStepProgress);
-                setProgressMessage(`Actualizando progresiva ${currentItem} de ${totalItems}...`);
-
-                const cleanEstratos = (updatedProg.estratos_perfil || []).map(est => ({
-                  ...est,
-                  profundidad_inicial: est.profundidad_inicial !== null && est.profundidad_inicial !== undefined
-                    ? String(est.profundidad_inicial).replace(',', '.')
-                    : 0,
-                  profundidad_final: est.profundidad_final !== null && est.profundidad_final !== undefined
-                    ? String(est.profundidad_final).replace(',', '.')
-                    : 0,
-                }));
-
-                try {
-                  await axios.put(`${API_URL}/api/progresivas/child/${updatedProg.id}`, {
-                    coordenada_este: updatedProg.coordenada_este,
-                    coordenada_norte: updatedProg.coordenada_norte,
-                    lado: updatedProg.lado,
-                    nombre: updatedProg.nombre,
-                    descripcion: updatedProg.descripcion,
-                    estado: updatedProg.estado || 'activo',
-                    estratos_perfil: cleanEstratos
-                  }, { headers });
-                  success++;
-                } catch (putErr) {
-                  console.error(`Error updating child ${updatedProg.id}:`, putErr.response?.data || putErr.message);
-                }
-              }
-            }
-
-            // 3. CREAR NUEVAS PROGRESIVAS
-            if (newPoints.length > 0) {
-              for (const newProg of newPoints) {
-                currentItem++;
-                const currentStepProgress = 40 + Math.round((currentItem / totalItems) * 60);
-                setProgress(currentStepProgress);
-                setProgressMessage(`Creando nueva progresiva ${currentItem} de ${totalItems}...`);
-
-                try {
-                  await axios.post(`${API_URL}/api/progresivas`, newProg, { headers });
-                  success++;
-                } catch (postErr) {
-                  console.error(`Error creating progressive ${newProg.codigo}:`, postErr.response?.data || postErr.message);
-                }
-              }
-            }
-
-            if (totalItems === 0) {
-              setProgress(100);
-            }
-
-            // Final success
-            setProgressMessage('¡Proceso completado!');
-            // Short delay to show 100% before closing
-            setTimeout(() => {
-              setShowProgressModal(false);
-              alertify.success(`Proceso finalizado. ${success} de ${totalItems} registros procesados con éxito.`);
-              handleViewDetails(progresivaDetails);
-            }, 800);
-
-          } catch (err) {
-            // loadingMsg.dismiss(); // Not used anymore
-            console.error(err);
-            setShowProgressModal(false); // Close modal on error
-            alertify.error('Error al procesar: ' + (err.response?.data?.error || err.message));
+            const updatedTramo = { ...tramo, ...uploaded.data.progresiva };
+            const kmlId = uploaded.data.kmlId || uploaded.data.kml_id || updatedTramo.kml_puntos_id;
+            if (!kmlId) throw new Error('El servidor no devolvió el identificador del archivo importado.');
+            setProgress(75);
+            setProgressMessage('Registrando progresivas y origen del archivo…');
+            const imported = await axios.post(`${base}/kml-imports`, { kmlId, filename: file.name, points }, { headers: getAuthHeaders() });
+            setProgress(100);
+            setProgresivaDetails(updatedTramo);
+            alertify.success(`Importación completa: ${imported.data.createdCount} nuevas, ${imported.data.updatedCount} actualizadas.`);
+            handleViewDetails(updatedTramo);
+            fetchProgresivasFromHook();
+          } catch (error) {
+            alertify.error(error.response?.data?.error || error.message);
+            handleViewDetails(tramo);
           } finally {
-            // setIsLoadingAction(false); // Not strictly needed if we control modal visibility
+            setShowProgressModal(false);
+            progresivasPage.invalidate();
           }
-        },
-        () => { }
-      ).set('labels', { ok: 'Procesar', cancel: 'Cancelar' });
-
-    } catch (err) {
-      console.error(err);
-      alertify.error(`Error procesando archivo: ${err.message}`);
+        }, () => {}
+      ).set('labels', { ok: 'Importar puntos', cancel: 'Cancelar' });
+    } catch (error) {
+      alertify.error(error.response?.data?.error || error.message);
     } finally {
-      e.target.value = ''; // Reset input
+      e.target.value = '';
     }
   };
 
 
+
   // --- AUTO-SCROLL LOGIC FOR DEEP LINKS ---
   useEffect(() => {
-    if (viewingDetails && location.state?.activeProgresivaId && subProgresivas.length > 0) {
+    if (viewingDetails && location.state?.activeProgresivaId && progresivasPage.rows.length > 0) {
       const targetId = location.state.activeProgresivaId;
       // Pequeño timeout para permitir que el DOM se pinte
       const timer = setTimeout(() => {
@@ -1812,15 +1624,37 @@ const Progresivas = () => {
       }, 600);
       return () => clearTimeout(timer);
     }
-  }, [viewingDetails, location.state, subProgresivas]);
+  }, [viewingDetails, location.state, progresivasPage.rows]);
 
 
   // Lógica de Paginación para el Modal de Detalles (Server-Side)
   const totalPages = Math.ceil(totalSubProgresivas / itemsPerPage);
-  const paginatedSubProgresivas = subProgresivas; // Ya vienen paginadas desde el backend
+  const paginatedSubProgresivas = progresivasPage.rows;
+  const displayedPage = progresivasPage.page || currentPage;
+
+  useEffect(() => {
+    if (!viewingDetails) return undefined;
+    const opener = document.activeElement;
+    document.getElementById('tramos-progress-search')?.focus();
+    return () => { if (opener?.isConnected && typeof opener.focus === 'function') opener.focus(); };
+  }, [viewingDetails]);
+
+  const handleProgressPanelKeyDown = (event) => {
+    if (managingProgresiva || viewingEstratos || showGalleryModal) return;
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      setViewingDetails(null);
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = Array.from(event.currentTarget.querySelectorAll('button, input, [tabindex="0"]')).filter(element => !element.disabled && element.offsetParent !== null);
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  };
 
   return (
-    <div className="progresivas-container">
+    <div className="progresivas-container tramos-dashboard">
       <SeleccionarEstratosModal
         isOpen={showEstratoSelectionModal}
         onClose={() => {
@@ -1868,9 +1702,9 @@ const Progresivas = () => {
           <p>Cargando datos...</p>
         </div>
       )}
-      <div className="progresivas-header">
-        <h2>Gestión de Tramos</h2>
-        <button onClick={handleShowCreateForm} className="new-progresiva-btn">
+      <div className="tramos-dashboard__header">
+        <div><span className="tramos-dashboard__eyebrow">GESTIÓN DEL PROYECTO</span><h2 className="tramos-dashboard__title">Gestión de Tramos</h2><p className="tramos-dashboard__subtitle">{selectedProjectName || 'Selecciona un proyecto'} · Explora el trazado y administra sus progresivas</p></div>
+        <button onClick={handleShowCreateForm} className="tramos-dashboard__create">
           <PlusIcon />
           Nuevo Tramo
         </button>
@@ -2094,154 +1928,58 @@ const Progresivas = () => {
       )}
 
       {viewingDetails && progresivaDetails && createPortal(
-        <div className="modal-tramo-overlay" onClick={() => setViewingDetails(null)}>
-          <div className="batch-details-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-tramo-header">
-              <div className="modal-tramo-info">
-                <h3>TRAMO: {progresivaDetails.nombre}</h3>
-                <div className="modal-tramo-meta">
-                  <span><strong>Total:</strong> {progresivaDetails.longitud_total}m</span>
-                  <span><strong>Intervalo:</strong> {progresivaDetails.intervalo_manual || progresivaDetails.tipo_via}</span>
-                  <span><strong>Coord:</strong> {progresivaDetails.coordenada_este}, {progresivaDetails.coordenada_norte}</span>
-                  <span className={`status-badge ${getStatusClass(progresivaDetails.estado)}`} style={{ marginLeft: '10px' }}>{progresivaDetails.estado}</span>
-                </div>
+        <div className="modal-tramo-overlay tramos-progress-overlay" onClick={() => setViewingDetails(null)}>
+          <div className="batch-details-modal tramos-progress-panel" role="dialog" aria-modal="true" aria-labelledby="tramos-progress-title" onClick={event => event.stopPropagation()} onKeyDown={handleProgressPanelKeyDown}>
+            <header className="tramos-progress-panel__header">
+              <div className="tramos-progress-panel__title-row">
+                <div className="tramos-progress-panel__heading"><span className="tramos-progress-panel__eyebrow">REGISTRO DE PROGRESIVAS</span><h3 id="tramos-progress-title">{progresivaDetails.nombre || 'Detalle del tramo'}</h3><p>{progresivaDetails.descripcion || 'Consulta las progresivas y sus registros de campo.'}</p></div>
+                <button type="button" className="tramos-progress-panel__close" onClick={() => setViewingDetails(null)} aria-label="Cerrar detalle del tramo">×</button>
               </div>
-              <div className="modal-tramo-actions" style={{ display: 'flex', gap: '15px', alignItems: 'center' }}>
-                <input
-                  type="text"
-                  placeholder="Buscar progresiva (código o nombre)..."
-                  value={searchTerm}
-                  onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
-                  style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid #ccc', minWidth: '260px' }}
-                />
-                <input
-                  type="file"
-                  id="import-kml-points"
-                  accept=".kml,.kmz"
-                  style={{ display: 'none' }}
-                  onChange={handleImportKmlPoints}
-                />
-                <button
-                  className="btn-warning"
-                  style={{ display: 'flex', alignItems: 'center', gap: '5px', padding: '8px 15px', fontSize: '0.9rem', borderRadius: '6px', fontWeight: 'bold' }}
-                  onClick={() => document.getElementById('import-kml-points').click()}
-                >
-                  <ImportIcon /> Importar KML
-                </button>
-                <button 
-                  className="btn-close-modal-top" 
-                  onClick={() => setViewingDetails(null)}
-                  title="Cerrar Detalles"
-                >
-                  ✖
-                </button>
-              </div>
+              <dl className="tramos-progress-panel__summary">
+                <div><dt>Valor total</dt><dd>{formatNumber(Number(progresivaDetails.longitud_total))} <small>m</small></dd></div>
+                <div><dt>Intervalo</dt><dd>{progresivaDetails.intervalo_manual || progresivaDetails.tipo_via || '—'} <small>m</small></dd></div>
+                <div><dt>Coordenadas de inicio</dt><dd title={'Este: ' + progresivaDetails.coordenada_este + ' · Norte: ' + progresivaDetails.coordenada_norte}>{formatCoordinate(progresivaDetails.coordenada_este)} E · {formatCoordinate(progresivaDetails.coordenada_norte)} N</dd></div>
+                <div><dt>Estado del tramo</dt><dd><span className={'tramos-progress-panel__status ' + getStatusClass(progresivaDetails.estado)}>{progresivaDetails.estado || 'Sin estado'}</span></dd></div>
+              </dl>
+            </header>
+            <div className="tramos-progress-panel__toolbar">
+              <div className="tramos-progress-panel__search"><label htmlFor="tramos-progress-search">Buscar progresiva</label><input id="tramos-progress-search" type="search" placeholder="Código o nombre de progresiva…" value={searchTerm} onChange={event => { setSearchTerm(event.target.value); setCurrentPage(1); }} /></div>
+              <span className="tramos-progress-panel__range">{totalSubProgresivas} {searchTerm ? 'coincidencias' : 'progresivas registradas'}</span>
+              <input type="file" id="import-kml-points" accept=".kml,.kmz" style={{ display: 'none' }} onChange={handleImportKmlPoints} />
+              <button type="button" className="tramos-progress-panel__import" onClick={() => document.getElementById('import-kml-points').click()}><ImportIcon /> Importar KML / KMZ</button>
             </div>
-            
-            <div className="table-wrapper">
-              {paginatedSubProgresivas.length > 0 ? (
-                <table className="progresivas-table horizontal-estratos">
-                  <thead>
-                    <tr>
-                      <th>#</th>
-                      <th>Progresiva</th>
-                      <th>Nombre</th>
-                      <th>Lado</th>
-                      <th>Descripción</th>
-                      <th>Coord. Este</th>
-                      <th>Coord. Norte</th>
-                      <th>Zona</th>
-                      <th>N° Estratos</th>
-                      <th>Estado</th>
-                      <th>Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {paginatedSubProgresivas.map((p, subIndex) => (
-                      <tr key={p.id} id={`prog-row-${p.id}`}>
-                        <td>{(currentPage - 1) * itemsPerPage + subIndex + 1}</td>
-                        <td>
-                          {(() => {
-                            const displayCode = p.codigo;
-                            let actualProgresivaCode = displayCode;
-                            const lastHyphenIndex = displayCode.lastIndexOf('-');
-                            if (lastHyphenIndex !== -1) {
-                              actualProgresivaCode = displayCode.substring(lastHyphenIndex + 1);
-                            }
-                            return formatCodigoForDisplay(actualProgresivaCode);
-                          })()}</td>
-                        <td>{p.nombre}</td>
-                        <td>{getLadoDisplayName(p.lado)}</td>
-                        <td className="descripcion-cell">{p.descripcion}</td>
-                        <td>{formatNumber(p.coordenada_este)}</td>
-                        <td>{formatNumber(p.coordenada_norte)}</td>
-                        <td>{p.linea}</td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '20px' }}>
-                            {p.estratos_perfil ? p.estratos_perfil.length : 0}
-                            {p.estratos_perfil && p.estratos_perfil.length > 0 && (
-                              <button className="view-strata-btn" onClick={(e) => { e.stopPropagation(); handleViewEstratos(p); }}>
-                                <EyeIcon />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                        <td>
-                          <div className={`status-badge ${getStatusClass(p.estado)}`}>
-                            {p.estado}
-                          </div>
-                        </td>
-                        <td className="actions-cell">
-                          <button className="manage-btn" onClick={(e) => { e.stopPropagation(); navigate(`/coordinador/suelos/calicatas/${p.id}/entregable`); }}>
-                            Informe completo
-                          </button>
-                          <button className="manage-btn" onClick={(e) => { e.stopPropagation(); handleManageProgresiva(p); }}>
-                            <ManageIcon /> Gestionar
-                          </button>
-                          <button className="gallery-btn" onClick={(e) => { e.stopPropagation(); handleOpenGallery(p); }} title="Ver Fotos" style={{ marginLeft: '5px', background: 'none', border: 'none', cursor: 'pointer', color: '#0d6efd' }}>
-                            <CameraIcon />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <p style={{ textAlign: 'center', padding: '20px' }}>No hay progresivas registradas.</p>
-              )}
+            <KmlImportsPanel key={String(selectedProjectId) + ':' + progresivaDetails.id} apiUrl={API_URL} tramoId={progresivaDetails.id} getAuthHeaders={getAuthHeaders} refreshKey={progresivas} onChanged={() => { progresivasPage.invalidate(); fetchProgresivasFromHook(); }} />
+            <div className="tramos-progress-panel__table-wrap" role="region" aria-label="Tabla de progresivas" tabIndex={0} aria-busy={isLoadingPage}>
+              {isLoadingPage && <div className="tramos-progress-panel__page-loading" role="status"><span className="tramos-progress-panel__spinner" aria-hidden="true" /> Actualizando progresivas…</div>}
+              {progresivasPage.error && <div className="tramos-progress-panel__page-error" role="alert">No se pudo cargar esta página. {progresivasPage.error} <button type="button" onClick={progresivasPage.invalidate}>Reintentar</button></div>}
+              <fieldset className="tramos-progress-panel__page-content" disabled={isLoadingPage || Boolean(progresivasPage.error)}>
+              {paginatedSubProgresivas.length > 0 ? <table className="tramos-progress-panel__table">
+                <thead><tr><th scope="col">#</th><th scope="col">Progresiva</th><th scope="col">Lado</th><th scope="col">Descripción</th><th scope="col">Ubicación UTM</th><th scope="col">Estratos</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
+                <tbody>{paginatedSubProgresivas.map((p, subIndex) => <tr key={p.id} id={'prog-row-' + p.id}>
+                  <td>{(displayedPage - 1) * itemsPerPage + subIndex + 1}</td>
+                  <th scope="row" className="tramos-progress-panel__code"><strong>{formatCodigoForDisplay(getProgresivaCodeForDisplay(String(p.codigo ?? ''))) || 'Sin código'}</strong><span>{p.nombre || 'Sin nombre'}</span></th>
+                  <td>{getLadoDisplayName(p.lado) || '—'}</td>
+                  <td className="tramos-progress-panel__description">{p.descripcion || 'Sin descripción'}</td>
+                  <td className="tramos-progress-panel__coordinates"><span><small>Este</small> <span title={String(p.coordenada_este ?? '')}>{p.coordenada_este ?? '—'}</span></span><span><small>Norte</small> <span title={String(p.coordenada_norte ?? '')}>{p.coordenada_norte ?? '—'}</span></span><span><small>Zona</small> {p.linea || '—'}</span></td>
+                  <td><div className="tramos-progress-panel__strata"><strong>{p.estratos_perfil?.length || 0}</strong>{!!p.estratos_perfil?.length && <button type="button" className="tramos-progress-panel__row-action" onClick={event => { event.stopPropagation(); handleViewEstratos(p); }} aria-label={'Ver estratos de ' + getProgresivaCodeForDisplay(String(p.codigo ?? ''))} title="Ver estratos"><EyeIcon /></button>}</div></td>
+                  <td><span className={'tramos-progress-panel__status ' + getStatusClass(p.estado)}>{p.estado || 'Sin estado'}</span></td>
+                  <td><div className="tramos-progress-panel__row-actions"><button type="button" className="tramos-progress-panel__row-action" onClick={event => { event.stopPropagation(); navigate('/coordinador/suelos/calicatas/' + p.id + '/entregable'); }}><WordIcon /> Informe completo</button><button type="button" className="tramos-progress-panel__row-action" onClick={event => { event.stopPropagation(); handleManageProgresiva(p); }}><ManageIcon /> Gestionar</button><button type="button" className="tramos-progress-panel__row-action" onClick={event => { event.stopPropagation(); handleOpenGallery(p); }} aria-label={'Ver fotos de ' + getProgresivaCodeForDisplay(String(p.codigo ?? ''))}><CameraIcon /> Fotos</button></div></td>
+                </tr>)}</tbody>
+              </table> : <div className="tramos-progress-panel__empty" role="status"><MapIcon /><h4>{isLoadingPage ? 'Cargando progresivas…' : searchTerm ? 'Sin coincidencias' : 'Aún no hay progresivas'}</h4><p>{isLoadingPage ? 'Estamos consultando los registros del tramo.' : searchTerm ? 'Prueba otro código o nombre de progresiva.' : 'Importa un archivo KML / KMZ para registrar sus coordenadas.'}</p></div>}
+              </fieldset>
             </div>
-            
-            {totalPages > 1 && (
-              <div className="modal-pagination">
-                <button 
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))} 
-                  disabled={currentPage === 1}
-                  className="pagination-btn"
-                >
-                  Anterior
-                </button>
-                <span className="pagination-info">
-                  Página <strong>{currentPage}</strong> de {totalPages} <span className="pagination-total">({totalSubProgresivas} registros totales)</span>
-                </span>
-                <button 
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} 
-                  disabled={currentPage === totalPages}
-                  className="pagination-btn"
-                >
-                  Siguiente
-                </button>
-              </div>
-            )}
-            
-            <div style={{ display: 'flex', justifyContent: 'center', marginTop: '25px' }}>
-              <button onClick={() => setViewingDetails(null)} className="close-btn" style={{ margin: 0, padding: '12px 40px' }}>Cerrar Detalles</button>
-            </div>
+            <footer className="tramos-progress-panel__footer">
+              <span className="tramos-progress-panel__range">{totalSubProgresivas > 0 ? 'Mostrando ' + ((displayedPage - 1) * itemsPerPage + 1) + '–' + Math.min(displayedPage * itemsPerPage, totalSubProgresivas) + ' de ' + totalSubProgresivas : '0 registros'}</span>
+              <nav className="tramos-progress-panel__pagination" aria-label="Paginación de progresivas"><button type="button" onClick={() => setCurrentPage(page => Math.max(1, page - 1))} disabled={currentPage <= 1 || isLoadingPage}>Anterior</button><span>Página <strong>{currentPage}</strong> de {Math.max(1, totalPages)}</span><button type="button" onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))} disabled={currentPage >= totalPages || isLoadingPage}>Siguiente</button></nav>
+              <button type="button" onClick={() => setViewingDetails(null)} className="tramos-progress-panel__dismiss">Cerrar detalles</button>
+            </footer>
           </div>
         </div>,
         document.body
       )}
 
       {managingProgresiva && progresivaFormData && (
+        <ProgressPanelSubmodal>
         <div className="overlay" onClick={() => setManagingProgresiva(null)}>
           <div className="progresivas-form-container" onClick={(e) => e.stopPropagation()}>
             <form className="progresivas-form" onSubmit={handleUpdateProgresiva}>
@@ -2322,9 +2060,11 @@ const Progresivas = () => {
             </form>
           </div>
         </div>
+        </ProgressPanelSubmodal>
       )}
 
       {viewingEstratos && (
+        <ProgressPanelSubmodal>
         <div className="overlay" onClick={() => setViewingEstratos(null)}>
           <div className="batch-details-modal" onClick={(e) => e.stopPropagation()}>
             <h3>Resumen de Estratos: {viewingEstratos.codigo}</h3>
@@ -2424,6 +2164,7 @@ const Progresivas = () => {
             <button onClick={() => setViewingEstratos(null)} className="close-btn">Cerrar</button>
           </div>
         </div>
+        </ProgressPanelSubmodal>
       )}
 
       {showMapModal && ( // NEW: Render KmlMapModal
@@ -2481,105 +2222,27 @@ const Progresivas = () => {
         </div>
       )}
 
-      {selectedProjectId && (
-        <div className="dashboard-header-card">
-          <div className="dashboard-header-title">
-            GEOPORTAL: DETALLE DEL PROYECTO ASIGNADO
-          </div>
-          <div className="dashboard-header-content">
-            <div className="dashboard-project-info">
-              <h3 style={{ margin: 0, color: '#333' }}>PROYECTO: {selectedProjectName || 'Nombre del Proyecto no disponible'}</h3>
-              <p style={{ margin: '5px 0 0 0', color: '#666' }}>Tramos registrados en el catálogo: {progresivas.length}</p>
-            </div>
-            <div className="dashboard-project-stats">
-              <p style={{ margin: 0, fontSize: '0.9rem', fontWeight: 'bold' }}>AVANCE ESTIMADO</p>
-              <div style={{ background: '#e9ecef', borderRadius: '10px', height: '10px', width: '100%' }}>
-                <div style={{ background: '#1a237e', width: '0%', height: '100%', borderRadius: '10px' }}></div>
-              </div>
-              <p style={{ margin: 0, fontSize: '0.8rem', color: '#666' }}>ESTADO GLOBAL: <span className="status-badge status-en-revicion" style={{ marginLeft: '5px' }}>En Progreso</span></p>
-            </div>
-          </div>
+      <section className="tramos-dashboard__workspace" aria-label="Exploración del tramo">
+        <div className="tramos-dashboard__map">
+          <header className="tramos-dashboard__map-header"><div><span className="tramos-dashboard__eyebrow">VISTA TERRITORIAL</span><h3 className="tramos-dashboard__map-title">{dashboardTramo?.nombre || 'Mapa del proyecto'}</h3></div><span className="tramos-dashboard__project">Trazado y progresivas</span></header>
+          <div className="tramos-dashboard__map-body">{dashboardTramo ? <TramoDashboardMap key={String(selectedProjectId) + ':' + dashboardTramo.id} tramo={dashboardTramo} projectId={selectedProjectId} onProgresivasCount={handleDashboardCount} refreshKey={mapRefreshKey} /> : <div className="tramos-dashboard__empty"><MapIcon /><h3>{loading ? 'Cargando tramos…' : 'Explora tu proyecto en el mapa'}</h3><p>{selectedProjectId ? 'Crea un tramo para visualizar su trazado y sus progresivas.' : 'Selecciona un proyecto para consultar sus tramos.'}</p></div>}</div>
         </div>
-      )}
-
-      <div className="tramos-grid-container">
-        <div className="tramos-grid-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>CATÁLOGO DE TRAMOS DEL PROYECTO ASIGNADO</span>
-          <label style={{ fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', textTransform: 'none', fontWeight: 'normal', color: '#555' }}>
-            <input type="checkbox" onChange={handleSelectAll} /> Seleccionar Todos
-          </label>
-        </div>
-        
-        {loading ? (
-          <p>Cargando...</p>
-        ) : error ? (
-          <p>Error: {error}</p>
-        ) : (
-          <div className="tramos-grid">
-            {progresivas.map((p) => (
-              <div key={p.id} className="tramo-card">
-                <div className="tramo-card-header">
-                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                    <h3 className="tramo-card-title">
-                      {p.nombre}
-                      {p.es_principal && <span style={{ color: 'gold', marginLeft: '5px' }} title="Tramo Principal">⭐</span>}
-                    </h3>
-                    <span className="tramo-card-subtitle">{p.proyecto_nombre || selectedProjectName || 'N/A'}</span>
-                  </div>
-                  <div className="tramo-checkbox-container">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(p.id)}
-                      onChange={() => handleSelect(p.id)}
-                      disabled={p.es_principal}
-                      title={p.es_principal ? "Tramo Principal (Indestructible)" : "Seleccionar"}
-                    />
-                  </div>
-                </div>
-                
-                <div className="tramo-card-body">
-                  <p><strong>Detalles:</strong> {p.descripcion || 'Sin descripción'}</p>
-                  <p><strong>Valor Total:</strong> {p.longitud_total}</p>
-                  <p><strong>Intervalo:</strong> {p.intervalo_manual || p.tipo_via}</p>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px' }}>
-                    <p><strong>Coord. Este:</strong> {p.coordenada_este}</p>
-                    <p><strong>Coord. Norte:</strong> {p.coordenada_norte}</p>
-                  </div>
-                  <div style={{ marginTop: '5px', display: 'flex', alignItems: 'center' }}>
-                    <strong>Estado:</strong>
-                    <div className={`status-badge ${getStatusClass(p.estado)}`} style={{ marginLeft: '10px' }}>
-                      {p.estado}
-                    </div>
-                  </div>
-                  
-                  <div className="tramo-quick-actions">
-                    <button onClick={() => handleEdit(p)} title="Editar Tramo"><EditIcon /></button>
-                    {p.kml_trazado_id && (
-                      <button onClick={() => handleViewKmlMap(p)} title="Ver KML en Mapa"><MapIcon /></button>
-                    )}
-                    <label title="Importar Panel Fotográfico (Word)" style={{ flex: 1, padding: '6px', border: '1px solid #eaedf1', background: '#f8f9fa', borderRadius: '4px', cursor: 'pointer', display: 'flex', justifyContent: 'center', color: '#495057', transition: 'all 0.2s' }} onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="file"
-                        accept=".docx"
-                        style={{ display: 'none' }}
-                        onChange={(e) => handleDocxUpload(e, p.id)}
-                        disabled={isUploadingDocx}
-                      />
-                      {isUploadingDocx ? <span style={{ fontSize: '10px' }}>...</span> : <WordIcon />}
-                    </label>
-                  </div>
-                </div>
-
-                <div className="tramo-card-footer">
-                  <button className="btn-detalles-completos" onClick={() => handleViewDetails(p)}>
-                    VER DETALLES COMPLETOS
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+        <aside className="tramos-dashboard__panel" aria-label="Información de tramos">
+          <div className="tramos-dashboard__panel-toolbar"><button type="button" className="tramos-dashboard__back" onClick={() => setShowTramoSelector(value => !value)} aria-expanded={showTramoSelector} aria-controls="tramos-dashboard-selector"><ProjectsIcon />{showTramoSelector ? 'Volver al tramo' : 'Ver los demás tramos'}</button><span className="tramos-dashboard__project">{projectTramos.length} tramos</span></div>
+          {loading && <div className="tramos-dashboard__loading" role="status">Actualizando tramos…</div>}
+          {error && <div className="tramos-dashboard__error" role="alert"><p>No se pudieron cargar los tramos: {error}</p><button type="button" onClick={fetchProgresivasFromHook}>Reintentar</button></div>}
+          {showTramoSelector ? <div id="tramos-dashboard-selector" className="tramos-dashboard__selector"><h3 className="tramos-dashboard__selector-heading">Tramos del proyecto</h3><p className="tramos-dashboard__subtitle">Selecciona un tramo para explorar su información.</p><input className="tramos-dashboard__search" type="search" aria-label="Buscar tramos" placeholder="Buscar tramo…" value={tramoSearch} onChange={event => setTramoSearch(event.target.value)} />
+            {!!projectTramos.length && <label className="tramos-dashboard__bulk"><input type="checkbox" onChange={handleSelectAll} checked={projectTramos.some(p => !p.es_principal) && projectTramos.filter(p => !p.es_principal).every(p => selectedIds.includes(p.id))} /> Seleccionar todos para acciones</label>}
+            <div className="tramos-dashboard__list">{filteredTramos.map(p => <div className="tramos-dashboard__option-row" key={p.id}><button type="button" className={'tramos-dashboard__option ' + (dashboardTramo?.id === p.id ? 'is-selected' : '')} onClick={() => { setDashboardSelection({ projectId: String(selectedProjectId), id: String(p.id) }); setShowTramoSelector(false); }} aria-pressed={dashboardTramo?.id === p.id}><span className="tramos-dashboard__option-title">{p.nombre || p.codigo || 'Tramo sin nombre'}{p.es_principal ? ' · Principal' : ''}</span><span className="tramos-dashboard__option-meta">{p.descripcion || 'Sin descripción'}</span><span className="tramos-dashboard__option-meta">{p.estado || 'Sin estado'} · Valor total: {p.longitud_total}</span></button><input type="checkbox" aria-label={'Seleccionar ' + (p.nombre || p.codigo) + ' para acciones'} checked={selectedIds.includes(p.id)} disabled={p.es_principal} onChange={() => handleSelect(p.id)} /></div>)}
+            {!filteredTramos.length && <p className="tramos-dashboard__empty">{tramoSearch ? 'No hay tramos que coincidan con tu búsqueda.' : 'Este proyecto todavía no tiene tramos.'}</p>}</div>
+          </div> : dashboardTramo ? <div className="tramos-dashboard__detail">
+            <span className="tramos-dashboard__eyebrow">INFORMACIÓN DEL TRAMO</span><div className="tramos-dashboard__detail-heading"><h3>{dashboardTramo.nombre || 'Tramo sin nombre'}</h3><span className={'tramos-dashboard__status ' + getStatusClass(dashboardTramo.estado)}>{dashboardTramo.estado || 'Sin estado'}</span></div><p className="tramos-dashboard__project">{dashboardTramo.proyecto_nombre || selectedProjectName}</p><p className="tramos-dashboard__description">{dashboardTramo.descripcion || 'Este tramo no tiene una descripción registrada.'}</p>
+            <dl className="tramos-dashboard__metrics"><div className="tramos-dashboard__metric"><dt>Progresivas</dt><dd>{dashboardCounts[String(selectedProjectId) + ':' + dashboardTramo.id] ?? '—'}</dd></div><div className="tramos-dashboard__metric"><dt>Valor total</dt><dd>{dashboardTramo.longitud_total != null ? formatNumber(Number(dashboardTramo.longitud_total)) : '—'}</dd></div><div className="tramos-dashboard__metric"><dt>Intervalo</dt><dd>{dashboardTramo.intervalo_manual || dashboardTramo.tipo_via || '—'}<small> m</small></dd></div></dl>
+            <span className="tramos-dashboard__eyebrow">COORDENADAS UTM · {dashboardTramo.linea || 'ZONA NO REGISTRADA'}</span><dl className="tramos-dashboard__coordinates"><div className="tramos-dashboard__coordinate"><dt>Este</dt><dd>{formatCoordinate(dashboardTramo.coordenada_este)}</dd></div><div className="tramos-dashboard__coordinate"><dt>Norte</dt><dd>{formatCoordinate(dashboardTramo.coordenada_norte)}</dd></div></dl>
+            <div className="tramos-dashboard__actions"><button type="button" className="tramos-dashboard__action" onClick={() => handleEdit(dashboardTramo)}><EditIcon /> Editar tramo</button><label className="tramos-dashboard__action tramos-dashboard__upload"><WordIcon /><span>{isUploadingDocx ? 'Procesando documento…' : 'Importar fotos de Word'}</span><input type="file" accept=".docx" aria-label="Importar panel fotográfico de Word" onChange={event => handleDocxUpload(event, dashboardTramo.id)} disabled={isUploadingDocx} /></label><button type="button" className="tramos-dashboard__action tramos-dashboard__action--primary" onClick={() => handleViewDetails(dashboardTramo)}><EyeIcon /> Ver detalles completos</button></div>
+          </div> : <div className="tramos-dashboard__empty"><h3>{selectedProjectId ? 'Aún no hay tramos' : 'Selecciona un proyecto'}</h3><p>{selectedProjectId ? 'Registra el primer tramo con el botón Nuevo Tramo.' : 'Elige un proyecto para comenzar.'}</p></div>}
+        </aside>
+      </section>
 
       <div className="progresivas-actions-bottom">
         {/* Group 1: Destructive Actions */}
@@ -2626,11 +2289,13 @@ const Progresivas = () => {
         </div>
       </div>
       {showGalleryModal && (
+        <ProgressPanelSubmodal>
         <ProgresivaImageGalleryModal
           isOpen={showGalleryModal}
           onClose={() => setShowGalleryModal(false)}
           progresiva={galleryProgresiva}
         />
+        </ProgressPanelSubmodal>
       )}
 
       {isUploadingDocx && (

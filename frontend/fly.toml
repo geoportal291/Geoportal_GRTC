@@ -3,10 +3,13 @@
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 #
 
-app = 'geoportal-frontend-octubre-0b2x'
-primary_region = 'gru'
+app = 'geoportal-frontend-octubre-0b2x-yv3d-w0mi'
+primary_region = 'iad'
 
 [build]
+
+[build.args]
+  REACT_APP_API_BASE = 'https://geoportal-backend-octubre-0b2x-yv3d-w0mi.fly.dev'
 
 [http_service]
   internal_port = 80
@@ -17,7 +20,7 @@ primary_region = 'gru'
   processes = ['app']
 
 [[vm]]
-  memory = '1gb'
   cpu_kind = 'shared'
   cpus = 1
-  memory_mb = 1024
+  # Nginx sirve los archivos; el renderizado 3D se ejecuta en el navegador.
+  memory_mb = 2048

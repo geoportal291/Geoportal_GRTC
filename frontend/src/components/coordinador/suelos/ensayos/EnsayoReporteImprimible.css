@@ -1174,8 +1174,8 @@
 /* ESPECIFICACIONES DE IMPRESIÓN FÍSICA */
 @page {
   size: A4 portrait;
-  margin: 8mm;
-  /* Márgenes físicos de la impresora */
+  margin: 0;
+  /* La hoja ocupa A4 completo; su contenido conserva el área segura con padding interno. */
 }
 
 @media print {

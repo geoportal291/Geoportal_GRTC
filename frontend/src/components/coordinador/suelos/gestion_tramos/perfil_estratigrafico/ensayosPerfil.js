@@ -66,6 +66,29 @@ const getValueAtPath = (obj, path) => {
     );
 };
 
+// Resumen por ensayo para el tooltip, con las mismas etiquetas y precisión
+// configuradas para sus resultados breves.
+export const resumirResultadosEnsayo = (ensayo) => {
+    const config = ensayo?.results_config;
+    const resultados = getResultadosEnsayo(ensayo);
+    const partes = [];
+    for (const grupo of config?.groups || []) {
+        for (const campo of grupo.fields || []) {
+            const fuente = grupo.data_source_key || config.data_source_key;
+            const ruta = fuente ? `${fuente}.${campo.name}` : campo.name;
+            const valor = getValueAtPath(resultados, ruta)
+                ?? getValueAtPath(resultados, ruta?.replace(/^results\./, ''))
+                ?? getValueAtPath(ensayo.datos_formulario, ruta)
+                ?? getValueAtPath(ensayo.datos_formulario, ruta?.replace(/^tables\./, ''));
+            if (valor === null || valor === undefined || valor === '' || typeof valor === 'object') continue;
+            if (typeof valor === 'number' && !Number.isFinite(valor)) continue;
+            const texto = typeof valor === 'number' ? valor.toFixed(campo.digits ?? 2) : String(valor);
+            partes.push(`${campo.label || campo.name}: ${texto}`);
+        }
+    }
+    return partes.length ? partes.join(' · ') : 'Sin resultados disponibles';
+};
+
 /**
  * Construye la lista de FILAS del panel a partir de results_config de los
  * tipos de ensayo presentes en la página de progresivas. Cada fila apunta a

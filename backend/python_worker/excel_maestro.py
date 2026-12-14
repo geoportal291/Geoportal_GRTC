@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import maestro_mapeo as M
 import cbr_variantes as CV
 import proctor_abc_maestro as PA
+import maestro_proctor_duplicados as PD
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PLANTILLA_DEFAULT = BACKEND_DIR / 'templates' / 'maestro_integrado.xlsm'
@@ -369,7 +370,8 @@ def agregar_anexos(zip_entrada,rutas,hojas,ensayos,meta,avisos):
     if 'xl/sharedStrings.xml' in zip_entrada.namelist():
         strings=[''.join(s.itertext()) for s in LET.fromstring(zip_entrada.read('xl/sharedStrings.xml'))]
     mapa={}
-    anexos={**M.ANEXOS,**M.ANEXOS_VARIANTES,**M.ANEXOS_PROCTOR}
+    anexos={**M.ANEXOS,**M.ANEXOS_VARIANTES,**M.ANEXOS_PROCTOR,
+            'proctor_independiente': ('F_PR', None, 'Proctor')}
     if '_MAPA' not in rutas: raise ValueError('La plantilla maestro no contiene _MAPA; reconstruya anexos')
     for row in hojas['_MAPA'].sheet_data.findall(f'{{{NS_MAIN}}}row')[1:]:
         vals=[valor_texto_xml(c,strings) for c in row.findall(f'{{{NS_MAIN}}}c')]
@@ -386,7 +388,10 @@ def agregar_anexos(zip_entrada,rutas,hojas,ensayos,meta,avisos):
             LET.SubElement(root,f'{{{NS_MAIN}}}sheetData')
             hoja=HojaXML(LET.tostring(root),nombre)
         else:
-            hoja=HojaXML(zip_entrada.read(rutas[tpl]),nombre)
+            # Clonar la versión ya ajustada al alcance del payload, no el
+            # XML original cuyos VLOOKUP sólo cubrían 18 calicatas.
+            hoja=HojaXML(hojas[tpl].serializar() if key=='proctor_independiente'
+                         else zip_entrada.read(rutas[tpl]),nombre)
         prop=hoja.root.find('m:sheetPr',hoja.ns)
         if prop is not None: prop.attrib.pop('codeName',None)
         cal=ensayo.get('calicata') or {}
@@ -429,6 +434,15 @@ def agregar_anexos(zip_entrada,rutas,hojas,ensayos,meta,avisos):
             maprow=max(hojas['_MAPA'].filas or {1:None})+1
             for path,ref in trazado:
                 for col,val in enumerate((key,path,nombre+'!'+ref,'Contrato '+CV.VERSION),1):
+                    hojas['_MAPA'].escribir(col,maprow,val)
+                maprow+=1
+        if key == 'proctor_independiente':
+            trazado=PD.poblar_anexo(hoja,ensayo,M.MAPEO_ENSAYOS['proctor'],buscar_valor,
+                                   resolver,valor_numerico,M.fecha_a_datetime,avisos,
+                                   parsear_coord,numero_a_col)
+            maprow=max(hojas['_MAPA'].filas or {1:None})+1
+            for path,ref in trazado:
+                for col,val in enumerate((key,path,nombre+'!'+ref,'Proctor independiente'),1):
                     hojas['_MAPA'].escribir(col,maprow,val)
                 maprow+=1
         hoja.invalidar_cache()
@@ -491,7 +505,7 @@ def agregar_anexos(zip_entrada,rutas,hojas,ensayos,meta,avisos):
                            ContentType='application/vnd.openxmlformats-officedocument.drawing+xml')
         elif sheetrelpath in zip_entrada.namelist():
             sheetrels=LET.fromstring(zip_entrada.read(sheetrelpath))
-            if key in M.ANEXOS_VARIANTES:
+            if key in M.ANEXOS_VARIANTES or key == 'proctor_independiente':
                 for rel in list(sheetrels):
                     if rel.get('Type','').rsplit('/',1)[-1] in ('vmlDrawing','control','oleObject','ctrlProp'):
                         sheetrels.remove(rel)
@@ -500,6 +514,12 @@ def agregar_anexos(zip_entrada,rutas,hojas,ensayos,meta,avisos):
                     drawing=posixpath.normpath(posixpath.join(posixpath.dirname(rutas[tpl]),rel.get('Target')))
                     newdraw=f'xl/drawings/grtc_anexo_{next_id}.xml'
                     drawroot=LET.fromstring(zip_entrada.read(drawing))
+                    if key=='proctor_independiente':
+                        # Conservar imágenes estáticas institucionales. Sólo
+                        # los controles se excluyen de la copia sin módulo VBA.
+                        for node in list(drawroot.iter()):
+                            if LET.QName(node).localname=='extLst' and node.getparent() is not None:
+                                node.getparent().remove(node)
                     if key in M.ANEXOS_VARIANTES:
                         # CameraTool son fotografías vinculadas al VML del
                         # libro original: duplicarlas rompe IDs y expone cachés
@@ -578,6 +598,29 @@ def agregar_anexos(zip_entrada,rutas,hojas,ensayos,meta,avisos):
         LET.SubElement(rels,f'{{{NS_PKG_REL}}}Relationship',Id=rid,Type=NS_REL_DOC+'/worksheet',Target=f'worksheets/grtc_anexo_{next_id}.xml')
         LET.SubElement(content,f'{{{nsct}}}Override',PartName='/'+dst,ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml')
         next_id+=1
+    # Índice completo por ensayo: las muestras compartidas no pierden identidad.
+    root=LET.Element(f'{{{NS_MAIN}}}worksheet',nsmap={None:NS_MAIN})
+    LET.SubElement(root,f'{{{NS_MAIN}}}sheetData')
+    indice=HojaXML(LET.tostring(root),'Indice ensayos')
+    for col,texto in enumerate(('ID ensayo','Identificador','Código MTC','Progresiva',
+                               'Estrato','Tipo','Destino'),1): indice.escribir(col,1,texto)
+    for row,ensayo in enumerate(ensayos,2):
+        valores=(ensayo['id'],ensayo.get('identificador') or '',ensayo.get('_codigo_mtc') or '',
+                 ensayo.get('calicata',{}).get('codigo') or '',ensayo.get('estrato',{}).get('orden') or '',
+                 ensayo.get('config_key') or '',ensayo.get('_destino_mtc') or '')
+        for col,val in enumerate(valores,1): indice.escribir(col,row,val)
+    cols=LET.Element(f'{{{NS_MAIN}}}cols')
+    for col,width in enumerate((14,18,23,18,12,26,30),1):
+        LET.SubElement(cols,f'{{{NS_MAIN}}}col',min=str(col),max=str(col),width=str(width),customWidth='1')
+    indice.root.insert(0,cols)
+    LET.SubElement(indice.root,f'{{{NS_MAIN}}}autoFilter',ref=f'A1:G{len(ensayos)+1}')
+    dst=f'xl/worksheets/grtc_indice_{next_id}.xml'
+    additions[dst]=indice.serializar()
+    rid=f'rIdGRTC{next_id}'
+    LET.SubElement(sheets,f'{{{NS_MAIN}}}sheet',{'name':'Indice ensayos','sheetId':str(next_id),f'{{{NS_REL_DOC}}}id':rid})
+    LET.SubElement(rels,f'{{{NS_PKG_REL}}}Relationship',Id=rid,Type=NS_REL_DOC+'/worksheet',Target=f'worksheets/grtc_indice_{next_id}.xml')
+    LET.SubElement(content,f'{{{nsct}}}Override',PartName='/'+dst,ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml')
+    next_id+=1
     # Observaciones legibles en el archivo, no únicamente stdout truncado.
     root=LET.Element(f'{{{NS_MAIN}}}worksheet',nsmap={None:NS_MAIN})
     LET.SubElement(root,f'{{{NS_MAIN}}}sheetData')
@@ -656,14 +699,14 @@ def generar(payload_path, plantilla_path, salida_path):
     for ensayo in ensayos:
         if ensayo['id'] in variantes_no_verificadas: continue
         if ensayo.get('config_key') in M.ANEXOS or ensayo.get('config_key') in M.ANEXOS_VARIANTES or ensayo.get('config_key') in M.ANEXOS_PROCTOR: continue
-        key=(ensayo['calicata']['id'],ensayo.get('estrato',{}).get('id'),ensayo.get('config_key'))
+        key=PD.clave_version(ensayo)
         rank=(str(ensayo.get('fecha') or ''),int(ensayo['id']))
         anterior=ultima_familia.get(key)
         if anterior is None or rank>anterior[0]: ultima_familia[key]=(rank,ensayo['id'])
     for ensayo in ensayos:
         if ensayo['id'] in variantes_no_verificadas: continue
         if ensayo.get('config_key') in M.ANEXOS or ensayo.get('config_key') in M.ANEXOS_VARIANTES or ensayo.get('config_key') in M.ANEXOS_PROCTOR: continue
-        key=(ensayo['calicata']['id'],ensayo.get('estrato',{}).get('id'),ensayo.get('config_key'))
+        key=PD.clave_version(ensayo)
         if ultima_familia[key][1]!=ensayo['id']:
             historicos.add(ensayo['id'])
             avisos.add(f'Ensayo histórico {ensayo["id"]} ({ensayo.get("config_key")}) omitido de BD: vigente {ultima_familia[key][1]}, seleccionado por fecha e ID.')
@@ -832,6 +875,7 @@ def generar(payload_path, plantilla_path, salida_path):
         # --- BD_ + hojas de ensayo --------------------------------------------
         bd_ = hojas['BD_']
         codigos = []
+        proctor_por_muestra={}
         fila = M.FILA_BD_
         for ensayo in ensayos:
             if ensayo['id'] in variantes_no_verificadas:
@@ -878,7 +922,17 @@ def generar(payload_path, plantilla_path, salida_path):
                 continue
             prefijo = prefijos[registro['tramo']['id']]
             codigo = M.codigo_calicata(prefijo, calicata['id']) + str(n_estrato)
+            ensayo['_codigo_mtc']=codigo
+            ensayo['_destino_mtc']='BD_ / '+str(config_key)
             key=(calicata['id'],ensayo['estrato']['id'])
+            if config_key=='proctor' and key in proctor_por_muestra:
+                ensayo['config_key']='proctor_independiente'
+                ensayo['_destino_mtc']='Proctor '+str(ensayo['id'])
+                integrated_records.append(ensayo)
+                integrados+=1
+                avisos.add(f'Ensayo Proctor {ensayo["id"]}: identificador independiente en misma muestra; informe propio {ensayo["_destino_mtc"]}, sin combinar entradas con ensayo {proctor_por_muestra[key]}.')
+                continue
+            if config_key=='proctor': proctor_por_muestra[key]=ensayo['id']
             if key not in fila_muestra: fila_muestra[key]=M.FILA_BD_+len(fila_muestra)
             fila=fila_muestra[key]
             for col, valor in [(1, codigo),
@@ -898,7 +952,12 @@ def generar(payload_path, plantilla_path, salida_path):
                     if num is not None and not hoja_ensayo.tiene_formula(celda_mapa['columna'], fila):
                         escrituras += hoja_ensayo.escribir(celda_mapa['columna'], fila, num)
             if config_key=='proctor':
-                hojas['PR_DE_BD'].escribir_formula(f'Q{fila}',f'IF(AND(ISNUMBER(O{fila}),ISNUMBER(P{fila}),O{fila}>0,P{fila}>0),ROUND(PI()*O{fila}^2*P{fila}/4,1),"")')
+                volumen=PD.volumen_medido(ensayo.get('datos_ensayo') or {},resolver,valor_numerico)
+                if volumen is not None:
+                    hojas['PR_DE_BD'].formulas.discard((17,fila))
+                    escrituras+=hojas['PR_DE_BD'].escribir(17,fila,volumen)
+                else:
+                    hojas['PR_DE_BD'].escribir_formula(f'Q{fila}',f'IF(AND(ISNUMBER(O{fila}),ISNUMBER(P{fila}),O{fila}>0,P{fila}>0),ROUND(PI()*O{fila}^2*P{fila}/4,1),"")')
             integrados+=1
             integrated_records.append(ensayo)
         n_ensayos = integrados
@@ -921,12 +980,10 @@ def generar(payload_path, plantilla_path, salida_path):
         # --- Res: selección inicial y lista de códigos -------------------------
         if codigos:
             res = hojas['Res']
+            res.limpiar_constantes(1,20,20)
             if not res.tiene_formula(3, 12):
                 escrituras += res.escribir(3, 12, codigos[0])
             for i, codigo in enumerate(codigos, start=1):
-                if i > 60:
-                    avisos.add('Res: lista de códigos truncada a 60')
-                    break
                 if not res.tiene_formula(20, i):
                     escrituras += res.escribir(20, i, codigo)
 

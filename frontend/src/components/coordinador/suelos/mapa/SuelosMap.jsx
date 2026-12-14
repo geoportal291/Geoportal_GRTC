@@ -19,6 +19,8 @@ import FuenteMapPopup from './FuenteMapPopup';
 import { useAuth } from '../../../../data/contexts/AuthContext';
 import MapControls from './MapControls';
 
+const EMPTY_MAP_ITEMS = [];
+
 // --- Helpers de Carga KML Seguro ---
 const safeParseKmlToGeoJson = (kmlText) => {
   try {
@@ -135,8 +137,8 @@ const getProgresivaVisual = (p) => {
 // --- Componente MapLogic (El "Corazón" de Geoite trasplantado) ---
 const MapLogic = ({
   kmlTrazadoIds,
-  trazadoIds = [], // NEW: List of strict IDs
-  puntosIds = [], // NEW: List of permissive IDs
+  trazadoIds = EMPTY_MAP_ITEMS, // NEW: List of strict IDs
+  puntosIds = EMPTY_MAP_ITEMS, // NEW: List of permissive IDs
   markerPosition, // Posición de un marcador único (ej. Cantera)
   cantera,        // Info adicional de la cantera para tooltip
   progresivasData, // DATA DE PROGRESIVAS (para colorear si tienen datos)
@@ -149,6 +151,8 @@ const MapLogic = ({
   defaultZone, // NEW PROP
   layerContext, // NEW: 'dashboard' (default) or any unique string like 'modal-canteras'
   hideKmlPoints, // NEW: If true, ignore points from KML (only show lines/polygons)
+  readOnly = false,
+  fitToData = false,
   hideToolbar, // NEW: If true, hide measurement/draw toolbar
   isSelecting, // NEW: If true, change cursor to crosshair
   authToken, // NEW: User token for image fetching
@@ -609,12 +613,20 @@ const MapLogic = ({
             });
 
             // --- TOOLTIP PERMANENTE PROGRESIVAS ---
-            marker.bindTooltip(`<b>${p.nombre || p.codigo}</b>`, {
+            const tooltipContent = readOnly ? document.createElement('span') : `<b>${p.nombre || p.codigo}</b>`;
+            if (readOnly) tooltipContent.textContent = p.nombre || p.codigo || 'Progresiva';
+            marker.bindTooltip(tooltipContent, {
               permanent: false,
               direction: 'right',
               className: 'geol-kmz-tooltip-label',
               offset: [15, 0]
             });
+
+            if (readOnly) {
+              if (progLayer) marker.addTo(progLayer);
+              addedCount++;
+              return;
+            }
 
             // --- POPUP DINÁMICO CON FOTOS ---
             const popupNode = document.createElement('div');
@@ -702,21 +714,26 @@ const MapLogic = ({
     });
 
     if (!userInteractedRef.current && addedCount > 0 && progLayer) {
-      // ... 
+      if (fitToData && effectiveKmlIds.length === 0 && progLayer.getBounds().isValid()) {
+        map.fitBounds(progLayer.getBounds(), { padding: [45, 45], maxZoom: 16, animate: false });
+      }
     }
 
     return () => {
       if (progLayer) progLayer.clearLayers();
     };
-  }, [progresivasData, map, defaultZone, forceUpdate]);
+  }, [progresivasData, map, defaultZone, forceUpdate, readOnly, fitToData, effectiveKmlIds]);
 
   // --- 4. Carga reactiva de KMLs (Tramos) ---
   const prevKmlIdsRef = useRef(null);
   const prevProgresivasDataStrRef = useRef('');
   const fittedBoundsRef = useRef(new Set());
   const kmlContentCacheRef = useRef(new Map());
+  const interruptedKmlLoadRef = useRef(false);
 
   useEffect(() => {
+    const controller = new AbortController();
+    let fitTimer;
     const loadTramos = async () => {
       const currentIdsStr = JSON.stringify(effectiveKmlIds);
       const currentProgresivasDataStr = JSON.stringify(progresivasData || []);
@@ -725,19 +742,25 @@ const MapLogic = ({
       const idsChanged = currentIdsStr !== prevIdsStr;
       const dataChanged = currentProgresivasDataStr !== prevDataStr;
 
-      if (!idsChanged && !dataChanged) return;
+      if (!idsChanged && !dataChanged && !interruptedKmlLoadRef.current) return;
+      interruptedKmlLoadRef.current = false;
 
       if (idsChanged) {
         prevKmlIdsRef.current = effectiveKmlIds;
         userInteractedRef.current = false;
         fittedBoundsRef.current.clear();
       }
+      if (fitToData && dataChanged) fittedBoundsRef.current.clear();
       prevProgresivasDataStrRef.current = currentProgresivasDataStr;
       displayLayersRef.current.clearLayers();
       if (!effectiveKmlIds || effectiveKmlIds.length === 0) return;
 
       let hasBounds = false;
       const combinedBounds = L.latLngBounds();
+      if (fitToData && progresivasLayerRef.current.getBounds().isValid()) {
+        combinedBounds.extend(progresivasLayerRef.current.getBounds());
+        hasBounds = true;
+      }
       const boundsKey = effectiveKmlIds.join(',');
 
       const completedMetersMap = new Map();
@@ -762,15 +785,18 @@ const MapLogic = ({
 
         if (!kmlText) {
           try {
-            const response = await axiosInstance.get(`/api/kml-trazados/${id}/content`);
+            const response = await axiosInstance.get(`/api/kml-trazados/${id}/content`, { signal: controller.signal });
+            if (controller.signal.aborted) return;
             const raw = response.data || {};
             kmlText = raw.kmlContent ?? raw.content ?? raw.kml ?? (typeof raw === 'string' ? raw : null);
             if (kmlText) kmlContentCacheRef.current.set(id, kmlText);
           } catch (e) {
+            if (controller.signal.aborted) return;
             console.error("[SuelosMap] Error loading KML", id, e);
           }
         }
 
+        if (controller.signal.aborted) return;
         if (kmlText) {
           const geojson = safeParseKmlToGeoJson(kmlText);
 
@@ -838,6 +864,13 @@ const MapLogic = ({
                   };
 
                   if (matchedProgresiva && matchedProgresiva.coordenada_este && matchedProgresiva.coordenada_norte) return null;
+
+                  if (readOnly) {
+                    return L.marker(latlng, {
+                      icon: getProgresivaVisual(matchedProgresiva || {}).icon,
+                      title: feature.properties?.name || 'Referencia KML'
+                    });
+                  }
 
                   let marker;
                   let zIndex = -500;
@@ -963,8 +996,8 @@ const MapLogic = ({
 
       if (hasBounds && !userInteractedRef.current && combinedBounds.isValid()) {
         if (!fittedBoundsRef.current.has(boundsKey)) {
-          setTimeout(() => {
-            if (isMounted.current && map) {
+          fitTimer = setTimeout(() => {
+            if (!controller.signal.aborted && isMounted.current && map) {
               map.fitBounds(combinedBounds, { padding: [50, 50], maxZoom: 16, animate: false });
             }
           }, 100);
@@ -974,7 +1007,13 @@ const MapLogic = ({
     };
 
     loadTramos();
-  }, [effectiveKmlIds, progresivasData, map, hideKmlPoints, onMapClick, defaultZone, trazadoIds, puntosIds, useGlobalLayers]);
+    return () => {
+      controller.abort();
+      clearTimeout(fitTimer);
+      // La cancelación no cambia la identidad: conservar el encuadre manual del usuario.
+      interruptedKmlLoadRef.current = true;
+    };
+  }, [effectiveKmlIds, progresivasData, map, hideKmlPoints, onMapClick, defaultZone, trazadoIds, puntosIds, useGlobalLayers, readOnly, fitToData]);
 
   // --- 5. Marcador Único (Canteras/Ensayos) ---
   useEffect(() => {
@@ -1073,7 +1112,7 @@ const SuelosMap = (props) => {
       <MapContainer
         center={[-12.930, -72.630]} // Centro aprox Quillabamba
         zoom={13}
-        minZoom={10} // PARTE 2a: evitar alejar hasta vistas continentales de resolución pésima
+        minZoom={props.minZoom ?? 10} // PARTE 2a: evitar alejar hasta vistas continentales de resolución pésima
         maxZoom={21}
         style={{ height: '100%', width: '100%' }}
         zoomControl={false} // Desactivar permanentemente el zoom nativo no-reactivo de Leaflet
@@ -1137,6 +1176,7 @@ const SuelosMap = (props) => {
               />
             </LayersControl.Overlay>
 
+            {useGlobalLayers && <>
             <LayersControl.Overlay checked name="Progresivas">
               <FeatureGroupWithRef globalKey="suelosProgresivasLayerGroup" />
             </LayersControl.Overlay>
@@ -1146,6 +1186,7 @@ const SuelosMap = (props) => {
             <LayersControl.Overlay checked name="Fuentes de Agua">
               <FeatureGroupWithRef globalKey="suelosFuentesLayerGroup" />
             </LayersControl.Overlay>
+            </>}
           </LayersControl>
         )}
 

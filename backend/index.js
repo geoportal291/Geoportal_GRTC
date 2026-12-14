@@ -42,6 +42,7 @@ const limiteLiquidoService = require('./services/limiteLiquidoService');
 const limitePlasticoService = require('./services/limitePlasticoService');
 const kmlService = require('./services/kmlService');
 const progresivasService = require('./services/progresivasService');
+const kmlPointImportsService = require('./services/kmlPointImportsService');
 const proyectosService = require('./services/proyectosService');
 const rutaKmlService = require('./services/rutaKmlService');
 const estratosService = require('./services/estratosService');
@@ -233,7 +234,8 @@ async function resolveLandXmlObjStorage({
 const whitelist = [
     'http://localhost:3000',
     'https://geoportal-frontend-setiembre-cied-ei86.fly.dev',
-    'https://geoportal-frontend-octubre-0b2x.fly.dev'
+    'https://geoportal-frontend-octubre-0b2x.fly.dev',
+    'https://geoportal-frontend-octubre-0b2x-yv3d-w0mi.fly.dev'
 ];
 
 const corsOptions = {
@@ -3293,7 +3295,7 @@ app.get('/api/proyectos/:proyectoId/entregable-suelos/maestro-excel', authentica
             req.params.proyectoId, req.query.tramoId ?? null, req.user, controller.signal);
         if (controller.signal.aborted) { await archivo.limpiar(); return; }
         const reporte = archivo.reporte;
-        const resumen = { calicatas: reporte.calicatas, ensayos: reporte.ensayos,
+        const resumen = { calicatas: reporte.calicatas, ensayos: reporte.ensayos, integrados: reporte.integrados,
             total_avisos: reporte.total_avisos ?? reporte.avisos.length,
             omitidos: reporte.omitidos, tipos_pendientes: (reporte.tipos_pendientes || []).slice(0, 12),
             avisos: reporte.avisos.slice(0, 8).map((aviso) => String(aviso).slice(0, 180)) };
@@ -4380,6 +4382,19 @@ app.get('/api/tramos/:id', authenticateToken, async (req, res) => {
 });
 
 // --------------------- KML ---------------------
+// Archivos de puntos: origen explícito, revisión y retirada confirmada con respaldo transaccional.
+const kmlImportsHandler = operation => async (req, res) => {
+    try { res.json(await operation(req)); }
+    catch (error) {
+        console.error('Gestión de importaciones KML:', error.message);
+        res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'No se pudo gestionar la importación KML.' });
+    }
+};
+app.get('/api/progresivas/:id/kml-imports', authenticateToken, kmlImportsHandler(req => kmlPointImportsService.files(req.params.id, req.user)));
+app.post('/api/progresivas/:id/kml-imports', authenticateToken, kmlImportsHandler(req => kmlPointImportsService.importPoints(req.params.id, req.body, req.user)));
+app.post('/api/progresivas/:id/kml-imports/:importId/preview', authenticateToken, kmlImportsHandler(req => kmlPointImportsService.preview(req.params.id, req.params.importId, req.user)));
+app.post('/api/progresivas/:id/kml-imports/:importId/retire', authenticateToken, kmlImportsHandler(req => kmlPointImportsService.retire(req.params.id, req.params.importId, req.body, req.user)));
+app.get('/api/progresivas/:id/kml-import-backups/:backupId', authenticateToken, kmlImportsHandler(req => kmlPointImportsService.getBackup(req.params.id, req.params.backupId, req.user)));
 // Get KML content by its trazado ID
 app.get('/api/kml-trazados/:id/content', authenticateToken, async (req, res) => {
     const { id } = req.params;
@@ -4410,12 +4425,17 @@ app.post('/api/progresivas/:id/upload-kml', authenticateToken, upload.single('km
     }
 
     try {
+        // La importación de puntos se valida antes de almacenar o asociar el archivo.
+        if (type === 'puntos') {
+            await kmlPointImportsService.access(db, id, req.user, true);
+            await kmlPointImportsService.ready(db);
+        }
         const result = await progresivasService.uploadKmlToProgresiva(id, req.file, userId, type);
         console.log(`[DEBUG] upload-kml success for ID ${id}`);
         res.status(201).json(result);
     } catch (error) {
         console.error(`[DEBUG] Error al subir KML para la progresiva ${id}:`, error);
-        res.status(500).json({ error: error.message || 'Error interno del servidor al subir KML.' });
+        res.status(error.statusCode || 500).json({ error: error.message || 'Error interno del servidor al subir KML.' });
     }
 });
 

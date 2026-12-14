@@ -663,6 +663,12 @@ const buildImportablePathsSet = (tipoConfig = {}) => {
     tables.forEach((table) => {
         if (!table?.key) return;
 
+        const fields = Array.isArray(table.fields) ? table.fields : [];
+        fields.forEach((field) => {
+            if (!field?.key || !isEditableConfigField(field)) return;
+            importablePaths.add(`tables.${table.key}.${field.key}`);
+        });
+
         const rows = Array.isArray(table.rows) ? table.rows : [];
         const headers = Array.isArray(table.headers) ? table.headers : [];
 
@@ -773,6 +779,9 @@ const setNestedValue = (target, path, value) => {
 
 const parseExcelCellValue = (value) => {
     if (value === null || value === undefined) return null;
+    if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
+    }
     if (typeof value === 'number') return value;
     if (typeof value === 'boolean') return value;
 
@@ -1317,7 +1326,9 @@ const importarEnsayos = async (proyectoId, tramoId, excelBuffer, user, isSimulat
             if (!worksheetName) return;
 
             const worksheet = workbook.Sheets[worksheetName];
-            const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', raw: false });
+            // Conservar el número nativo: raw:false aplica formato General y
+            // puede redondear mediciones antes de persistirlas.
+            const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', raw: true });
             const importSheetConfig = getImportSheetConfig(tipo, worksheetName, config.sheetName);
             const blocks = extractDataBlocksFromSheet(rows, config, importSheetConfig);
 
@@ -1962,6 +1973,8 @@ module.exports = {
     exportEnsayosToExcelByTipo,
     exportCanteraEnsayosToExcelByTipo,
     importarEnsayos,
+    // Helpers expuestos para pruebas unitarias del formato de importación.
+    __testables: { buildImportablePathsSet, buildImportPayloadFromRow },
     getAllTiposEnsayo,
     getTipoEnsayos,
     getAllCanteraEnsayos,

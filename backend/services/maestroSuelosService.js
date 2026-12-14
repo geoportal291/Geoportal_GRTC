@@ -21,7 +21,7 @@ const CALICATAS_SQL = `SELECT p.id, p.codigo, p.nombre, p.descripcion, p.lado, p
  FROM progresivas p JOIN progresivas t ON t.id=p.parent_id
  WHERE t.proyecto_id=$1 AND ($2::integer IS NULL OR t.id=$2) AND p.id>$3
  ORDER BY p.id LIMIT 25`;
-const ENSAYOS_SQL = `SELECT ens.id, ens.tipo_ensayo, ens.datos_formulario AS datos_ensayo,
+const ENSAYOS_SQL = `SELECT ens.id, ens.identificador, ens.tipo_ensayo, ens.datos_formulario AS datos_ensayo,
  ens.resultado, ens.codigo_ensayo, ens.nombre_ensayo, ens.fecha, ens.estado, te.config_key,
  row_to_json(est) AS estrato,
  json_build_object('id',COALESCE(p.id,can.id,fa.id),'codigo',COALESCE(p.codigo,can.nombre,fa.nombre),'nombre',COALESCE(p.nombre,can.nombre,fa.nombre),'parent_type',est.parent_type,'descripcion',p.descripcion,

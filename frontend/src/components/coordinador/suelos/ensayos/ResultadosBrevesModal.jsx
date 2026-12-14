@@ -8,6 +8,12 @@ const getNestedValue = (obj, path) => {
   return path.split('.').reduce((acc, part) => acc && acc[part], obj);
 };
 
+const tieneResultados = (value) => {
+  if (value === undefined || value === null) return false;
+  if (typeof value !== 'object') return true;
+  return Object.values(value).some(tieneResultados);
+};
+
 const ResultadosBrevesModal = ({ ensayo, onClose }) => {
   // Use results_config from the ensayo object, with a fallback for safety
   const config = ensayo?.results_config || { groups: [] };
@@ -16,14 +22,14 @@ const ResultadosBrevesModal = ({ ensayo, onClose }) => {
   // Si el ensayo tiene resultados guardados, los usamos.
   // Si no, y tiene config_calculos, calculamos al vuelo (ideal para imports).
   const resultadosFinales = useMemo(() => {
-    if (!ensayo) return {}; // Manejo seguro dentro del hook
+    if (!ensayo) return { valores: {} }; // Manejo seguro dentro del hook
 
-    if (ensayo.resultado) {
+    if (tieneResultados(ensayo.resultado)) {
       console.log('[RESULTADOS BREVES] Usando resultados persistidos DB');
-      return ensayo.resultado;
+      return { valores: ensayo.resultado };
     }
     if (ensayo.config_calculos && ensayo.datos_formulario) {
-      console.log('[RESULTADOS BREVES] Resultados persistidos son NULL. Calculando al vuelo...');
+      console.log('[RESULTADOS BREVES] Sin resultados persistidos. Calculando al vuelo...');
       try {
         // calcularResultados devuelve un objeto { results: ... } o la estructura que defina la config
         const calculados = calcularResultados(ensayo.config_calculos, ensayo.datos_formulario, ensayo.config_tabla);
@@ -32,13 +38,13 @@ const ResultadosBrevesModal = ({ ensayo, onClose }) => {
         // Ajuste importante: Si el motor nuevo devuelve { "results": { "granulometria": ... } }
         // y nuestras claves son "results.granulometria...", necesitamos asegurarnos de que el match sea correcto.
         // calcularResultados (new engine) devuelve el objeto tal cual.
-        return calculados;
+        return { valores: calculados };
       } catch (e) {
         console.error('Error calculando al vuelo:', e);
-        return {};
+        return { valores: {}, error: 'No se pudieron calcular los resultados. Revisa los datos y las fórmulas del ensayo.' };
       }
     }
-    return {};
+    return { valores: {} };
   }, [ensayo]);
 
   console.log('[DEBUG RESULTADOS BREVES] Data Final a Renderizar:', resultadosFinales);
@@ -54,6 +60,7 @@ const ResultadosBrevesModal = ({ ensayo, onClose }) => {
           <button onClick={onClose} className="close-button">&times;</button>
         </div>
         <div className="resultados-modal-body">
+          {resultadosFinales.error && <p role="alert">{resultadosFinales.error}</p>}
           {config.groups && config.groups.length > 0 ? (
             config.groups.map((group, groupIndex) => (
               <div className="results-group" key={groupIndex}>
@@ -69,7 +76,8 @@ const ResultadosBrevesModal = ({ ensayo, onClose }) => {
                     // 1. Prioridad: Buscar en resultadosFinales (cálculos persistidos o al vuelo)
                     // Si el path empieza con 'results.', lo limpiamos para buscar dentro del objeto resultado
                     const cleanPathResult = searchPath.replace(/^results\./, '');
-                    let value = getNestedValue(resultadosFinales, cleanPathResult);
+                    let value = getNestedValue(resultadosFinales.valores, searchPath);
+                    if (value === undefined) value = getNestedValue(resultadosFinales.valores, cleanPathResult);
 
                     // 2. Fallback: Buscar en datos_formulario (inputs crudos)
                     // Si no lo encontramos en resultados, buscamos en los inputs

@@ -1,0 +1,10 @@
+*.dump
+aislado_cu104/.env.local
+aislado_cu104/.env.web.local
+aislado_cu104/docker.env
+aislado_cu104/pgdata/
+aislado_cu104/restore*.sql
+aislado_cu104/restore*.log
+aislado_cu104/restore*.list
+aislado_cu104/*.dump
+aislado_cu104/prueba*.log

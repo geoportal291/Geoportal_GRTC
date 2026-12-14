@@ -13,6 +13,7 @@ import { MapEngineFactory } from './core/MapEngineFactory';
 import LayersControlPanel from './components/LayersControlPanel';
 import Progressivas3DSelector from './components/Progressivas3DSelector';
 import BoreholeDetailTooltip from './components/BoreholeDetailTooltip';
+import EnsayosPopup from './components/EnsayosPopup';
 import './Vista3D.css';
 
 const getCesium = () => window.Cesium || {};
@@ -63,10 +64,15 @@ export default function Vista3D() {
     const [modelMeshVersion, setModelMeshVersion] = useState(0);
     const [selectedEstratoTooltip, setSelectedEstratoTooltip] = useState(null);
     const [tooltipPosition, setTooltipPosition] = useState(null);
+    // Ensayos del proyecto (por tramo) para el popup de resultados del panel 3D
+    const [ensayosData, setEnsayosData] = useState([]);
+    const [ensayosPopupOpen, setEnsayosPopupOpen] = useState(true);
     // Base vertical (MSL) alrededor de la cual se exagera TODO el escenario (malla, calicatas, muro y globo).
     const [zBase, setZBase] = useState(0);
     // Diorama del Tramo: recorta el planeta al bbox del trazado (+margen). Todo lo demás desaparece.
-    const [corridorClip, setCorridorClip] = useState(true);
+    const [corridorClip, setCorridorClip] = useState(false);
+    // Ocultar Globo: desaparece el planeta; malla LandXML, trazado y progresivas permanecen
+    const [globeHidden, setGlobeHidden] = useState(false);
 
     // --- DERIVADOS Y HELPERS PARA UI ---
     const statusMessage = isUploading
@@ -120,7 +126,9 @@ export default function Vista3D() {
     const batchBuildParamsRef = useRef(null);
     const corridorClipRef = useRef(true);
     const corridorPolygonRef = useRef(null);
+    const meshCalibrationRef = useRef(null);
     const meshDatumOffsetRef = useRef(0); // delta cota LandXML vs terreno del globo (calibración)
+    const estratoLevantadoRef = useRef(null); // estrato separado +2 m por selección en el popup
 
     // --- MOTOR DE PROGRESIVAS ---
     useProgresivasData();
@@ -154,16 +162,38 @@ export default function Vista3D() {
 
     // --- FUNCIONES CORE (Definidas antes que los efectos para evitar ReferenceError) ---
 
+    // La malla pertenece exclusivamente al diorama de una progresiva seleccionada.
+    const clearModelMesh = useCallback(() => {
+        const modelData = currentModelDataRef.current;
+        if (modelData) {
+            for (const key of Object.keys(modelData)) {
+                if (key.startsWith('active')) delete modelData[key];
+            }
+        }
+        hipsoPrimitiveRef.current = null;
+        mallaSolidRef.current = null;
+        mallaWireRef.current = null;
+        boundaryWireRef.current = null;
+        const viewer = viewerRef.current;
+        if (!viewer || viewer.isDestroyed()) return;
+        const primitives = viewer.scene.primitives;
+        for (let i = primitives.length - 1; i >= 0; i--) {
+            const primitive = primitives.get(i);
+            if (primitive.isCustomTopography) primitives.remove(primitive);
+        }
+        viewer.scene.requestRender();
+    }, []);
+
     /**
      * Renderiza la malla LandXML final combinando capas visuales y estratos.
      */
     const renderFinalMesh = useCallback((verticesInfo, elevationData, minZ, maxZ, indicesTriangulos, indicesBoundary, indicesBordesFull) => {
         const viewer = viewerRef.current;
-        if (!viewer || viewer.isDestroyed() || !verticesInfo || verticesInfo.length === 0) {
+        if (!viewer || viewer.isDestroyed() || !selectedProgressivaRef.current || !verticesInfo || verticesInfo.length === 0) {
             return;
         }
 
-        const isDioramaActive = !!selectedProgressiva3D;
+        const isDioramaActive = !!selectedProgressivaRef.current;
         const showHipsoSurface = mapStyle === 'hipso' || mapStyle === 'estratos' || isDioramaActive;
         const showMeshOverlay = mapStyle === 'malla';
         const showBoundaryLines = mapStyle !== 'malla' && !isDioramaActive;
@@ -175,9 +205,9 @@ export default function Vista3D() {
 
         const vertices = verticesInfo.map(vi => {
             const exaggeratedZ = exaggerateZ(vi.z, zExag, { surfaceBase: midZ });
-            // La malla se asienta sobre el terreno del globo: se resta el delta de datum
-            // medido por calibrateMeshDatum (cotas LandXML vs terreno Esri) + 1.5 m para
-            // que el trazado pegado al suelo no quede enterrado bajo la superficie opaca.
+            // Asentada sobre el terreno vía calibración de datum (+1.5 m para que el
+            // trazado no quede bajo la superficie opaca). El sobreelevado de chunk ya no
+            // hace falta: el terreno se recorta a la medida exacta del archivo.
             const calibratedZ = exaggeratedZ - (meshDatumOffsetRef.current || 0);
             return Cartesian3.fromDegrees(vi.lon, vi.lat, calibratedZ + 1.5);
         });
@@ -207,39 +237,43 @@ export default function Vista3D() {
             colors8[i * 4 + 3] = surfaceAlpha;
         }
 
+        // Compartir buffers e intervalo espacial: no repetir recorridos de toda la malla.
+        const triangleIndices = new Uint32Array(indicesTriangulos);
+        const meshBounds = BoundingSphere.fromPoints(vertices);
         // --- GEOMETRÍA SÓLIDA ---
         let solidGeometryHipso = new Geometry({
             attributes: {
                 position: new GeometryAttribute({ componentDatatype: ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: positions64 }),
                 color: new GeometryAttribute({ componentDatatype: ComponentDatatype.UNSIGNED_BYTE, componentsPerAttribute: 4, values: colors8, normalize: true })
             },
-            indices: new Uint32Array(indicesTriangulos),
+            indices: triangleIndices,
             primitiveType: PrimitiveType.TRIANGLES,
-            boundingSphere: BoundingSphere.fromPoints(vertices)
+            boundingSphere: meshBounds
         });
 
-        let solidGeometryTopo = new Geometry({
+        const solidGeometryTopo = new Geometry({
             attributes: { position: new GeometryAttribute({ componentDatatype: ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: positions64 }) },
-            indices: new Uint32Array(indicesTriangulos),
+            indices: triangleIndices,
             primitiveType: PrimitiveType.TRIANGLES,
-            boundingSphere: BoundingSphere.fromPoints(vertices)
+            boundingSphere: meshBounds
         });
 
         try {
+            if (showHipsoSurface) {
             solidGeometryHipso = GeometryPipeline.computeNormal(solidGeometryHipso);
-            solidGeometryTopo = GeometryPipeline.computeNormal(solidGeometryTopo);
+            }
         } catch (e) { }
 
         // --- PRIMITIVOS ---
-        const solidPrimitiveHipso = new Primitive({
+        const solidPrimitiveHipso = showHipsoSurface ? new Primitive({
             geometryInstances: new GeometryInstance({ geometry: solidGeometryHipso }),
             appearance: new PerInstanceColorAppearance({ flat: false, translucent: false, closed: false }),
             asynchronous: false,
             show: showHipsoSurface
-        });
-        solidPrimitiveHipso.isCustomTopography = true;
+        }) : null;
+        if (solidPrimitiveHipso) solidPrimitiveHipso.isCustomTopography = true;
 
-        const solidPrimitiveMalla = new Primitive({
+        const solidPrimitiveMalla = showMeshOverlay ? new Primitive({
             geometryInstances: new GeometryInstance({
                 geometry: solidGeometryTopo,
                 attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.RED.withAlpha(0.25)) }
@@ -247,40 +281,40 @@ export default function Vista3D() {
             appearance: new PerInstanceColorAppearance({ flat: true, translucent: true, closed: false }),
             asynchronous: false,
             show: showMeshOverlay
-        });
-        solidPrimitiveMalla.isCustomTopography = true;
+        }) : null;
+        if (solidPrimitiveMalla) solidPrimitiveMalla.isCustomTopography = true;
 
-        const wirePrimitiveMalla = new Primitive({
+        const wirePrimitiveMalla = showMeshOverlay ? new Primitive({
             geometryInstances: new GeometryInstance({
                 geometry: new Geometry({
                     attributes: { position: new GeometryAttribute({ componentDatatype: ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: positions64 }) },
                     indices: new Uint32Array(indicesBordesFull),
                     primitiveType: PrimitiveType.LINES,
-                    boundingSphere: BoundingSphere.fromPoints(vertices)
+                    boundingSphere: meshBounds
                 }),
                 attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.RED.withAlpha(1.0)) }
             }),
             appearance: new PerInstanceColorAppearance({ flat: true, translucent: false }),
             asynchronous: false,
             show: showMeshOverlay
-        });
-        wirePrimitiveMalla.isCustomTopography = true;
+        }) : null;
+        if (wirePrimitiveMalla) wirePrimitiveMalla.isCustomTopography = true;
 
-        const wirePrimitiveBoundary = new Primitive({
+        const wirePrimitiveBoundary = showBoundaryLines ? new Primitive({
             geometryInstances: new GeometryInstance({
                 geometry: new Geometry({
                     attributes: { position: new GeometryAttribute({ componentDatatype: ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: positions64 }) },
                     indices: new Uint32Array(indicesBoundary),
                     primitiveType: PrimitiveType.LINES,
-                    boundingSphere: BoundingSphere.fromPoints(vertices)
+                    boundingSphere: meshBounds
                 }),
                 attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.RED.withAlpha(1.0)) }
             }),
             appearance: new PerInstanceColorAppearance({ flat: true, translucent: false }),
             asynchronous: false,
             show: showBoundaryLines
-        });
-        wirePrimitiveBoundary.isCustomTopography = true;
+        }) : null;
+        if (wirePrimitiveBoundary) wirePrimitiveBoundary.isCustomTopography = true;
 
         hipsoPrimitiveRef.current = solidPrimitiveHipso;
         mallaSolidRef.current = solidPrimitiveMalla;
@@ -288,9 +322,9 @@ export default function Vista3D() {
         boundaryWireRef.current = wirePrimitiveBoundary;
 
         estratosRefs.current = [];
-        [solidPrimitiveHipso, solidPrimitiveMalla, wirePrimitiveMalla, wirePrimitiveBoundary].forEach(p => viewer.scene.primitives.add(p));
+        [solidPrimitiveHipso, solidPrimitiveMalla, wirePrimitiveMalla, wirePrimitiveBoundary].filter(Boolean).forEach(p => viewer.scene.primitives.add(p));
         viewer.scene.requestRender();
-    }, [zExag, mapStyle, mapOpacity, selectedProgressiva3D, showEstratosLayer, exaggerateZ]);
+    }, [zExag, mapStyle, selectedProgressiva3D, exaggerateZ]);
 
     const clearDioramaBox = useCallback(() => {
         const viewer = viewerRef.current;
@@ -304,6 +338,7 @@ export default function Vista3D() {
         if (!viewer || viewer.isDestroyed()) return;
         localOverlayEntitiesRef.current.forEach((entity) => viewer.entities.remove(entity));
         localOverlayEntitiesRef.current = [];
+        estratoLevantadoRef.current = null;
         localRoadEntityRef.current = null;
         localEstratosRef.current = [];
         localMarkerEntityRef.current = null;
@@ -432,7 +467,11 @@ export default function Vista3D() {
         // chunk de la malla LandXML y los estratos; el mapa (montañas, etc.) sigue visible
         // por fuera. Esta máscara REEMPLAZA temporalmente al recorte del tramo (no pueden
         // coexistir en una misma colección); clearDioramaTerrainMask lo restaura al salir.
-        const positions = roundedRectLonLat.map(({ lon, lat }) => (
+        // Guarda: posiciones NaN/no finitas rompen a Cesium (Invalid array length) al render.
+        const posicionesValidas = roundedRectLonLat.filter(p => Number.isFinite(p.lon) && Number.isFinite(p.lat));
+        if (posicionesValidas.length < 3) return;
+
+        const positions = posicionesValidas.map(({ lon, lat }) => (
             Cartesian3.fromDegrees(lon, lat, 0)
         ));
 
@@ -947,10 +986,37 @@ export default function Vista3D() {
             overlayEntities.push(roadEntity);
         }
 
+        // ── COLUMNA DE ESTRATOS ELEVADA ──────────────────────────────────────
+        // La columna se EXTRUYE hacia arriba flotando sobre la superficie (la malla
+        // es opaca y la enterraba): orden geológico preservado — estrato superior
+        // arriba, el más profundo abajo apoyado a LIFT_ESTRATOS sobre el terreno.
+        const f = currentZExag();
+        const LIFT_ESTRATOS = 4; // metros entre el suelo y la base de la columna
+        const totalDepth = (progressiva.estratos || []).reduce(
+            (suma, e) => suma + (Math.abs(e.cota_final - e.cota_inicial) || 0.5),
+            0
+        );
+        const baseColumnaZ = anchor.surfaceZ + LIFT_ESTRATOS;
+        const cimaColumnaZ = baseColumnaZ + totalDepth * f;
+
+        // Guía vertical: conecta el punto en el suelo con la base de la columna
+        const guideEntity = viewer.entities.add({
+            id: `local-guide-${progressiva.id}`,
+            polyline: {
+                positions: [
+                    Cartesian3.fromDegrees(anchor.lon, anchor.lat, anchor.surfaceZ + 0.5),
+                    Cartesian3.fromDegrees(anchor.lon, anchor.lat, baseColumnaZ)
+                ],
+                width: 1.5,
+                material: Color.WHITE.withAlpha(0.55)
+            }
+        });
+        overlayEntities.push(guideEntity);
+
         const markerEntity = viewer.entities.add({
             id: `local-prog-marker-${progressiva.id}`,
             name: `Progresiva activa: ${progressiva.nombre}`,
-            position: Cartesian3.fromDegrees(anchor.lon, anchor.lat, anchor.surfaceZ + 2.0),
+            position: Cartesian3.fromDegrees(anchor.lon, anchor.lat, cimaColumnaZ + 2.0),
             point: {
                 pixelSize: 14,
                 color: Color.CYAN,
@@ -979,13 +1045,16 @@ export default function Vista3D() {
             progressiva.estratos.forEach((estrato, index) => {
                 const thickness = Math.abs(estrato.cota_final - estrato.cota_inicial) || 0.5;
                 const centerDepth = cumulativeDepth + (thickness / 2);
+                // Extrusión en espejo: altura sobre el suelo = T - profundidad
+                // (el primer estrato queda en la CIMA de la columna, el último en la base)
+                const centerRenderZ = baseColumnaZ + (totalDepth - centerDepth) * f;
                 const estratoEntity = viewer.entities.add({
                     id: `local-estrato-${progressiva.id}-${index}`,
                     name: `Estrato activo: ${estrato.nombre || 'Estrato'}`,
                     description: `Profundidad: ${estrato.cota_inicial}m - ${estrato.cota_final}m<br/>${estrato.descripcion || ''}`,
-                    position: Cartesian3.fromDegrees(anchor.lon, anchor.lat, depthRenderZ(anchor.surfaceZ, centerDepth)),
+                    position: Cartesian3.fromDegrees(anchor.lon, anchor.lat, centerRenderZ),
                     cylinder: {
-                        length: thickness * currentZExag(),
+                        length: thickness * f,
                         topRadius: 2.6,
                         bottomRadius: 2.6,
                         material: Color.fromCssColorString(estrato.nlp_color_hex || '#60a5fa').withAlpha(0.96),
@@ -1011,7 +1080,9 @@ export default function Vista3D() {
      * repartidos por la malla, y guarda la mediana como desfase a restar al render.
      * Sin esto, la malla "flota" 5-10 m sobre la carretera (clampToGround al globo).
      */
-    const calibrateMeshDatum = useCallback(async () => {
+    const calibrateMeshDatum = useCallback(async (isCurrent = () => true) => {
+        const selection = selectedProgressivaRef.current;
+        const modelVertices = currentModelDataRef.current?.rawVertices;
         const viewer = viewerRef.current;
         const vertices = currentModelDataRef.current?.activeVertices;
         if (!viewer || viewer.isDestroyed() || !vertices?.length) return 0;
@@ -1033,8 +1104,14 @@ export default function Vista3D() {
 
         try {
             await waitForTerrainReady(tProvider);
+            if (!isCurrent() || viewer.isDestroyed() || viewerRef.current !== viewer
+                || currentModelDataRef.current?.rawVertices !== modelVertices
+                || selectedProgressivaRef.current !== selection) return 0;
             const cartos = muestras.map(v => Cartographic.fromDegrees(v.lon, v.lat));
             const sampled = await chunkedSampleTerrain(Cesium, tProvider, cartos);
+            if (!isCurrent() || viewer.isDestroyed() || viewerRef.current !== viewer
+                || currentModelDataRef.current?.rawVertices !== modelVertices
+                || selectedProgressivaRef.current !== selection) return 0;
             const offsets = muestras
                 .map((v, i) => v.z - (sampled[i]?.height || 0))
                 .filter(Number.isFinite)
@@ -1055,91 +1132,131 @@ export default function Vista3D() {
         }
     }, []);
 
-    const renderModelChunk = useCallback((modelData, progressiva = null) => {
-        if (!modelData?.rawVertices?.length || !modelData?.rawIndicesTriangulos?.length) {
-            return;
+    /**
+     * Selección de estrato desde el popup: SEPARA el cilindro elegido +2 m hacia arriba
+     * (distinguiéndolo del resto de la columna) y acerca la cámara a ~3 m de él,
+     * manteniendo la orientación actual. El estrato anterior vuelve a su posición.
+     */
+    const handleEstratoSeleccionado = useCallback((indiceEstrato) => {
+        const viewer = viewerRef.current;
+        const progre = selectedProgressiva3D;
+        if (!viewer || viewer.isDestroyed() || !progre) return;
+
+        const entidad = viewer.entities.getById(`local-estrato-${progre.id}-${indiceEstrato}`);
+        if (!entidad) return;
+
+        const tiempo = Cesium.JulianDate.now();
+
+        // Restaurar el estrato levantado anterior (si es otro): posición y material original
+        if (estratoLevantadoRef.current && estratoLevantadoRef.current.id !== entidad.id) {
+            const previo = viewer.entities.getById(estratoLevantadoRef.current.id);
+            if (previo) {
+                const c = Cartographic.fromCartesian(previo.position.getValue(tiempo));
+                previo.position = Cartesian3.fromDegrees(
+                    Cesium.Math.toDegrees(c.longitude),
+                    Cesium.Math.toDegrees(c.latitude),
+                    estratoLevantadoRef.current.alturaOriginal
+                );
+                previo.cylinder.material = Color.fromCssColorString(estratoLevantadoRef.current.hexOriginal).withAlpha(0.96);
+            }
         }
 
-        const rawVertices = modelData.rawVertices;
-        let selectedTriangles = modelData.rawIndicesTriangulos;
-        const isChunkMode = !!(progressiva?.coordenada_este && progressiva?.coordenada_norte);
+        const carto = Cartographic.fromCartesian(entidad.position.getValue(tiempo));
+        const lon = Cesium.Math.toDegrees(carto.longitude);
+        const lat = Cesium.Math.toDegrees(carto.latitude);
 
-        if (isChunkMode) {
-            const progressivaCoords = processCoordinates(progressiva.coordenada_este, progressiva.coordenada_norte, projectZone);
+        // Levantar el estrato seleccionado +2 m e ILUMINARLO (color más brillante y opaco)
+        if (estratoLevantadoRef.current?.id !== entidad.id) {
+            const hexOriginal = progre.estratos?.[indiceEstrato]?.nlp_color_hex || '#858585';
+            estratoLevantadoRef.current = { id: entidad.id, alturaOriginal: carto.height, hexOriginal };
+            entidad.position = Cartesian3.fromDegrees(lon, lat, carto.height + 2);
+            const base = Color.fromCssColorString(hexOriginal);
+            entidad.cylinder.material = base.brighten(0.45, new Color()).withAlpha(1.0);
+        }
+
+        // Cámara a ~3 m del cilindro (radio 2.6) manteniendo heading/pitch actuales.
+        // Guarda NaN: un lookAt no finito revienta el frustum del render.
+        const alturaCilindro = carto.height + 2;
+        const camera = getSceneCamera(viewer);
+        if (camera && Cesium.HeadingPitchRange
+            && Number.isFinite(lon) && Number.isFinite(lat) && Number.isFinite(alturaCilindro)) {
+            camera.lookAt(
+                Cartesian3.fromDegrees(lon, lat, alturaCilindro),
+                new Cesium.HeadingPitchRange(camera.heading, camera.pitch, 3.0)
+            );
+            dioramaOrbitLockRef.current = true;
+        }
+        viewer.scene.requestRender();
+    }, [selectedProgressiva3D, getSceneCamera]);
+
+    const renderModelChunk = useCallback((modelData, progressiva = null) => {
+        clearModelMesh();
+        clearDioramaTerrainMask();
+        clearDioramaBox();
+        if (!progressiva || !selectedProgressivaRef.current ||
+            !modelData?.rawVertices?.length || !modelData?.rawIndicesTriangulos?.length ||
+            progressiva.coordenada_este == null || progressiva.coordenada_norte == null ||
+            String(progressiva.coordenada_este).trim() === '' || String(progressiva.coordenada_norte).trim() === '') {
+            return;
+        }
+        const progressivaCoords = processCoordinates(progressiva.coordenada_este, progressiva.coordenada_norte, projectZone);
+        if (!Number.isFinite(Number(progressivaCoords?.x)) || !Number.isFinite(Number(progressivaCoords?.y))) return;
+
+        const rawVertices = modelData.rawVertices;
+        let selectedTriangles = [];
+        const isChunkMode = true;
+
+        // ── RECORTE DEL LANDXML ALREDEDOR DE LA PROGRESIVA ───────────────────
+        // SOLO la malla se recorta (el mapa/globo permanece intacto, sin huecos).
+        // Recorte estricto (3 vértices dentro de la caja) y con caché por
+        // (progresiva, tamaño) para no re-escanear millones de triángulos.
+        const cacheKey = `C${progressiva.id}_${progressivaCoords.x}_${progressivaCoords.y}_${dioramaSize}`;
+        if (!modelData.chunkCaches) modelData.chunkCaches = new Map();
+        if (modelData.chunkCaches.size > 6) modelData.chunkCaches.clear();
+
+        if (modelData.chunkCaches.has(cacheKey)) {
+            selectedTriangles = modelData.chunkCaches.get(cacheKey);
+        } else if (isChunkMode) {
             const centerX = parseFloat(progressivaCoords.x);
             const centerY = parseFloat(progressivaCoords.y);
-            // Mismas dimensiones que la caja guía del diorama (renderDioramaBox):
-            // así el chunk CUBRE el hueco recortado en el terreno (no se ve el vacío del
-            // globo por los bordes) y no se derrama fuera de la caja.
             const halfW = Math.max(90, dioramaSize * 0.58);
             const halfD = Math.max(50, dioramaSize * 0.34);
-
-            const withinChunk = (vertex) => (
-                Math.abs(vertex.x - centerX) <= halfW &&
-                Math.abs(vertex.y - centerY) <= halfD
-            );
+            const minX = centerX - halfW;
+            const maxX = centerX + halfW;
+            const minY = centerY - halfD;
+            const maxY = centerY + halfD;
 
             const croppedTriangles = [];
-            const fallbackTriangles = [];
 
-            for (let i = 0; i < modelData.rawIndicesTriangulos.length; i += 3) {
-                const a = modelData.rawIndicesTriangulos[i];
-                const b = modelData.rawIndicesTriangulos[i + 1];
-                const c = modelData.rawIndicesTriangulos[i + 2];
-                const va = rawVertices[a];
-                const vb = rawVertices[b];
-                const vc = rawVertices[c];
+            const idx = modelData.rawIndicesTriangulos;
+            for (let i = 0; i < idx.length; i += 3) {
+                const va = rawVertices[idx[i]];
+                const vb = rawVertices[idx[i + 1]];
+                const vc = rawVertices[idx[i + 2]];
                 if (!va || !vb || !vc) continue;
 
-                // RECORTE ESTRICTO: solo triángulos con los 3 vértices dentro de la caja.
-                // Con el criterio de centroide, triángulos grandes de mallas ralas derramaban
-                // vértices varios metros fuera del diorama.
-                const allInside = withinChunk(va) && withinChunk(vb) && withinChunk(vc);
+                const inA = va.x >= minX && va.x <= maxX && va.y >= minY && va.y <= maxY;
+                const inB = vb.x >= minX && vb.x <= maxX && vb.y >= minY && vb.y <= maxY;
+                const inC = vc.x >= minX && vc.x <= maxX && vc.y >= minY && vc.y <= maxY;
 
-                if (allInside) {
-                    croppedTriangles.push(a, b, c);
-                } else if (withinChunk(va) || withinChunk(vb) || withinChunk(vc)) {
-                    fallbackTriangles.push(a, b, c);
+                if (inA && inB && inC) {
+                    croppedTriangles.push(idx[i], idx[i + 1], idx[i + 2]);
                 }
             }
 
-            selectedTriangles = croppedTriangles.length > 0 ? croppedTriangles : fallbackTriangles;
-        }
-
-        // ── DECIMACIÓN PARA LA VISTA GLOBAL (rendimiento en PCs modestas) ────────
-        // En vista de todo el tramo no se necesita detalle milimétrico: se muestrea una
-        // fracción uniforme de triángulos (misma cobertura, ~150k máx). El detalle
-        // completo se conserva en el diorama (área pequeña, chunk sin decimar).
-        if (!isChunkMode && selectedTriangles.length / 3 > 150000) {
-            const totalTris = selectedTriangles.length / 3;
-            const stride = Math.ceil(totalTris / 150000);
-            const decimated = [];
-            for (let t = 0; t < totalTris; t += stride) {
-                const base = t * 3;
-                decimated.push(selectedTriangles[base], selectedTriangles[base + 1], selectedTriangles[base + 2]);
-            }
-            selectedTriangles = decimated;
-            console.log(`[Vista3D] Malla global decimada: ${totalTris} → ${selectedTriangles.length / 3} triángulos (stride ${stride}) para rendimiento.`);
+            selectedTriangles = croppedTriangles;
+            modelData.chunkCaches.set(cacheKey, selectedTriangles);
         }
 
         if (!selectedTriangles.length) {
-            if (isChunkMode) {
-                currentModelDataRef.current = {
-                    ...modelData,
-                    activeVertices: [],
-                    activeIndicesTriangulos: [],
-                    activeVerticesInfo: [],
-                    activeElevationData: [],
-                    activeMinZ: modelData.rawMinZ,
-                    activeMaxZ: modelData.rawMaxZ,
-                    activeIndicesBordesFull: []
-                };
-                clearDioramaBox();
-                return;
-            }
-            selectedTriangles = modelData.rawIndicesTriangulos;
+            return;
         }
 
+        // Estilo/exageración cambian posiciones o colores, pero conservan la topología.
+        // Reusar el remapeo evita Set/Map/ordenamiento/aristas en cada interacción.
+        if (!modelData.geometryCaches) modelData.geometryCaches = new Map();
+        let cachedGeometry = modelData.geometryCaches.get(cacheKey);
+        if (!cachedGeometry) {
         const usedVertexIndices = new Set(selectedTriangles);
         const remap = new Map();
         const activeVertices = [];
@@ -1173,8 +1290,26 @@ export default function Vista3D() {
             if (z < minZ) minZ = z;
             if (z > maxZ) maxZ = z;
         }
-        const indicesBordesFull = buildEdgeIndices(remappedTriangles);
+        const indicesBordesFull = null;
         const indicesBoundary = buildBoundaryIndices(remappedTriangles);
+
+        cachedGeometry = {
+            activeVertices, remappedTriangles, verticesInfo, elevationData,
+            minZ, maxZ, indicesBordesFull, indicesBoundary
+        };
+        // Dos dioramas recientes: acota la RAM de los buffers derivados.
+        if (modelData.geometryCaches.size >= 2) {
+            modelData.geometryCaches.delete(modelData.geometryCaches.keys().next().value);
+        }
+        modelData.geometryCaches.set(cacheKey, cachedGeometry);
+        }
+        const {
+            activeVertices, remappedTriangles, verticesInfo, elevationData,
+            minZ, maxZ, indicesBoundary
+        } = cachedGeometry;
+        if (mapStyle === 'malla' && !cachedGeometry.indicesBordesFull) {
+            cachedGeometry.indicesBordesFull = buildEdgeIndices(remappedTriangles);
+        }
 
         currentModelDataRef.current = {
             ...modelData,
@@ -1184,19 +1319,130 @@ export default function Vista3D() {
             activeElevationData: elevationData,
             activeMinZ: minZ,
             activeMaxZ: maxZ,
-            activeIndicesBordesFull: indicesBordesFull,
+            activeIndicesBordesFull: cachedGeometry.indicesBordesFull,
             activeIndicesBoundary: indicesBoundary
         };
 
-        renderFinalMesh(verticesInfo, elevationData, minZ, maxZ, remappedTriangles, indicesBoundary, indicesBordesFull);
+        renderFinalMesh(verticesInfo, elevationData, minZ, maxZ, remappedTriangles, indicesBoundary, cachedGeometry.indicesBordesFull);
 
-        if (progressiva?.coordenada_este && progressiva?.coordenada_norte) {
-            renderDioramaBox(progressiva, dioramaSize, minZ, maxZ);
+        if (isChunkMode) {
+            // EL TERRENO CEDE LA FORMA EXACTA DEL ARCHIVO: el polígono de recorte es el
+            // CONTORNO real de la malla (lazo de aristas de borde), no un bbox rectangular.
+            // Encadenar las aristas de borde: cada vértice de contorno tiene 2 vecinos.
+            const adyacencia = new Map();
+            for (let i = 0; i < indicesBoundary.length; i += 2) {
+                const a = indicesBoundary[i];
+                const b = indicesBoundary[i + 1];
+                if (!adyacencia.has(a)) adyacencia.set(a, []);
+                if (!adyacencia.has(b)) adyacencia.set(b, []);
+                adyacencia.get(a).push(b);
+                adyacencia.get(b).push(a);
+            }
+
+            const visitados = new Set();
+            let mejorLazo = null;
+            for (const inicio of adyacencia.keys()) {
+                if (visitados.has(inicio)) continue;
+                const lazo = [inicio];
+                visitados.add(inicio);
+                let actual = inicio;
+                while (true) {
+                    const vecinos = adyacencia.get(actual) || [];
+                    const siguiente = vecinos.find(v => !visitados.has(v));
+                    if (siguiente === undefined) break;
+                    visitados.add(siguiente);
+                    lazo.push(siguiente);
+                    actual = siguiente;
+                }
+                if (lazo.length >= 3 && (!mejorLazo || lazo.length > mejorLazo.length)) {
+                    mejorLazo = lazo;
+                }
+            }
+
+            if (mejorLazo && mejorLazo.length >= 3) {
+                // SANITIZAR: descartar vértices no finitos y duplicados consecutivos
+                const bruto = [];
+                for (const idx of mejorLazo) {
+                    const p = verticesInfo[idx];
+                    if (!p || !Number.isFinite(p.lon) || !Number.isFinite(p.lat)) continue;
+                    const prev = bruto[bruto.length - 1];
+                    if (prev && prev.lon === p.lon && prev.lat === p.lat) continue;
+                    bruto.push(p);
+                }
+
+                // SIMPLIFICAR: puntos separados ≥ 0.5 m
+                const MIN_SEP_DEG = 0.5 / 111320;
+                const simplificado = [];
+                for (const p of bruto) {
+                    const prev = simplificado[simplificado.length - 1];
+                    if (prev) {
+                        const dx = (p.lon - prev.lon) * Math.cos(prev.lat * Math.PI / 180);
+                        const dy = p.lat - prev.lat;
+                        if (Math.hypot(dx, dy) < MIN_SEP_DEG) continue;
+                    }
+                    simplificado.push({ lon: p.lon, lat: p.lat });
+                }
+
+                // CONVEX HULL (monotone chain): el lazo caminado puede AUTO-INTERSECTARSE
+                // (vértices de borde con >2 vecinos / T-junctions) y un polígono complejo
+                // revienta la triangulación de Cesium ("Invalid array length"). El hull es
+                // un polígono SIMPLE garantizado.
+                const ordenados = simplificado.slice().sort((a, b) => a.lon - b.lon || a.lat - b.lat);
+                let hull = null;
+                if (ordenados.length >= 3) {
+                    const cross = (o, a, b) => (
+                        (a.lon - o.lon) * (b.lat - o.lat) - (a.lat - o.lat) * (b.lon - o.lon)
+                    );
+                    const lower = [];
+                    for (const p of ordenados) {
+                        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+                        lower.push(p);
+                    }
+                    const upper = [];
+                    for (let i = ordenados.length - 1; i >= 0; i--) {
+                        const p = ordenados[i];
+                        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+                        upper.push(p);
+                    }
+                    lower.pop();
+                    upper.pop();
+                    const resultado = lower.concat(upper); // counter-clockwise
+                    hull = resultado.length >= 3 ? resultado : null;
+                }
+
+                if (hull) {
+                    applyDioramaTerrainMask(hull);
+                } else {
+                    clearDioramaTerrainMask();
+                }
+            } else {
+                // Contorno no encadenable (malla degenerada): recorte por bbox como fallback
+                let bMinLon = Infinity;
+                let bMaxLon = -Infinity;
+                let bMinLat = Infinity;
+                let bMaxLat = -Infinity;
+                for (const v of activeVertices) {
+                    if (!Number.isFinite(v.lon) || !Number.isFinite(v.lat)) continue;
+                    if (v.lon < bMinLon) bMinLon = v.lon;
+                    if (v.lon > bMaxLon) bMaxLon = v.lon;
+                    if (v.lat < bMinLat) bMinLat = v.lat;
+                    if (v.lat > bMaxLat) bMaxLat = v.lat;
+                }
+                if (Number.isFinite(bMinLon)) {
+                    applyDioramaTerrainMask([
+                        { lon: bMinLon, lat: bMinLat },
+                        { lon: bMaxLon, lat: bMinLat },
+                        { lon: bMaxLon, lat: bMaxLat },
+                        { lon: bMinLon, lat: bMaxLat }
+                    ]);
+                }
+            }
         } else {
-            clearDioramaBox();
-            disableDioramaConstraints();
+            clearDioramaTerrainMask();
         }
-    }, [buildBoundaryIndices, buildEdgeIndices, clearDioramaBox, dioramaSize, disableDioramaConstraints, renderDioramaBox, renderFinalMesh]);
+
+        clearDioramaBox();
+    }, [buildBoundaryIndices, buildEdgeIndices, clearModelMesh, clearDioramaBox, clearDioramaTerrainMask, applyDioramaTerrainMask, dioramaSize, projectZone, mapStyle, renderFinalMesh]);
 
     const fetchModelos = useCallback(async () => {
         if (!selectedProjectId) return;
@@ -1289,12 +1535,7 @@ export default function Vista3D() {
         if (!viewerRef.current) return;
         const viewer = viewerRef.current;
         selectedProgressivaRef.current = p;
-        pendingDioramaFocusRef.current = p.id;
         setSelectedProgressiva3D(p);
-        const hasRawMesh = !!currentModelDataRef.current?.rawVertices?.length;
-        if (hasRawMesh) {
-            renderModelChunk(currentModelDataRef.current, p);
-        }
         const initialAnchor = resolveProgressivaAnchor(p);
         if (!initialAnchor) return;
         let { lon, lat } = initialAnchor;
@@ -1317,18 +1558,32 @@ export default function Vista3D() {
         // El ancla se guarda en COTA DE RENDER (exagerada) para que cámara y overlays coincidan.
         dioramaAnchorRef.current = { lon, lat, surfaceZ: surfRenderZ(surfaceZ) };
 
-        // SIN MALLA CARGADA (p. ej. OBJ no disponible/caído): el diorama local funciona igual.
-        // Se construye la caja guía y el overlay (carretera + marcador + estratos) en la
-        // progresiva y se vuela hasta ella. Antes esto dependía del efecto de la malla y
-        // sin modelo la selección quedaba en una escena vacía y sin vuelo.
-        if (!hasRawMesh) {
-            renderDioramaBox(p, dioramaSize, null, null);
-            renderLocalOverlay(p);
-            pendingDioramaFocusRef.current = null;
-            setCameraMode('diorama');
-            focusOnSelectedProgressiva();
+        // ANCLAJE ORBITAL: la cámara queda referida a la progresiva (arrastrar orbita,
+        // rueda acerca/aleja); imposible escaparse del punto de estudio.
+        const sceneCamera = getSceneCamera(viewer);
+        const HeadingPitchRange = Cesium.HeadingPitchRange;
+        const anclaZ = surfRenderZ(surfaceZ);
+        // Guarda: un ancla no finita produce transformación NaN → near/far NaN → crash
+        if (sceneCamera && typeof sceneCamera.lookAt === 'function' && HeadingPitchRange
+            && Number.isFinite(lon) && Number.isFinite(lat) && Number.isFinite(anclaZ)) {
+            const range = Math.max(80, dioramaSize * 0.9);
+            sceneCamera.lookAt(
+                Cartesian3.fromDegrees(lon, lat, anclaZ),
+                new HeadingPitchRange(Cesium.Math.toRadians(22), Cesium.Math.toRadians(-35), range)
+            );
+            dioramaOrbitLockRef.current = true;
+
+            const ctrl = viewer.scene?.screenSpaceCameraController;
+            if (ctrl) {
+                ctrl.minimumZoomDistance = 5;
+                ctrl.maximumZoomDistance = Math.max(420, dioramaSize * 1.8);
+                ctrl.enableTranslate = false; // el pan rompería el anclaje
+                ctrl.enableLook = false;
+            }
         }
-    }, [Cartographic, renderModelChunk, resolveProgressivaAnchor, surfRenderZ, renderDioramaBox, renderLocalOverlay, focusOnSelectedProgressiva, dioramaSize]);
+        // El recorte del terreno se aplica dentro de renderModelChunk, a la medida
+        // exacta del bbox del chunk (no de la caja teórica).
+    }, [Cartographic, resolveProgressivaAnchor, surfRenderZ, getSceneCamera, dioramaSize]);
 
     // ── MURO GEOLÓGICO CONTINUO: construir / destruir con invalidación ───────
     // La construcción es asíncrona (Primitives), por lo que un cambio de zExag/zBase a mitad de
@@ -1635,6 +1890,52 @@ export default function Vista3D() {
         await Promise.all([fetchModelos(), fetchSoilData()]);
         setIsGlobalLoading(false);
     }, [fetchModelos, fetchSoilData]);
+
+    // ── ENSAYOS DEL PROYECTO: un fetch por tramo cuando llega soilData ────────
+    useEffect(() => {
+        const tracks = soilData?.tracks || [];
+        if (tracks.length === 0 || !user?.token) {
+            setEnsayosData([]);
+            return;
+        }
+        let cancelado = false;
+        (async () => {
+            try {
+                const todas = [];
+                for (const track of tracks) {
+                    // El tramo ES una fila de la tabla progresivas: su identificador es
+                    // track.id (datos-suelos devuelve { id, kml_trazado_id, nombre }).
+                    const tramoId = track.id || track.tramo_id;
+                    if (!tramoId) continue;
+                    const res = await fetch(`${API_BASE}/api/tramos/${tramoId}/ensayos`, {
+                        headers: { 'Authorization': `Bearer ${user.token}` }
+                    });
+                    if (res.ok) {
+                        const payload = await res.json();
+                        // El endpoint puede responder array directo o { tramo, ensayos: [...] }
+                        const lista = Array.isArray(payload)
+                            ? payload
+                            : (Array.isArray(payload?.ensayos) ? payload.ensayos : []);
+                        todas.push(...lista);
+                    } else {
+                        console.warn(`[Vista3D] Ensayos del tramo ${tramoId}: HTTP ${res.status}`);
+                    }
+                }
+                if (!cancelado) {
+                    setEnsayosData(todas);
+                    console.log(`[Vista3D] Ensayos cargados: ${todas.length}`);
+                }
+            } catch (e) {
+                console.warn('[Vista3D] No se pudieron cargar los ensayos:', e.message);
+            }
+        })();
+        return () => { cancelado = true; };
+    }, [soilData, user?.token]);
+
+    // Al seleccionar una progresiva se abre automáticamente el popup de ensayos
+    useEffect(() => {
+        if (selectedProgressiva3D) setEnsayosPopupOpen(true);
+    }, [selectedProgressiva3D]);
 
     useEffect(() => {
         selectedProgressivaRef.current = selectedProgressiva3D;
@@ -2094,24 +2395,37 @@ export default function Vista3D() {
 
 
     // --- SELECCIÓN DE MODELO ---
+    // Los controles de presentacion no deben volver a descargar el OBJ.
+    const modelLoadCallbacksRef = useRef(null);
+    modelLoadCallbacksRef.current = {
+        clearModelMesh, clearDioramaTerrainMask, clearDioramaBox, clearLocalOverlays, disableDioramaConstraints,
+        flyToGlobalContext, focusOnSelectedProgressiva, getSceneCamera,
+        renderLocalOverlay, renderModelChunk, calibrateMeshDatum
+    };
+
     useEffect(() => {
-        if (!selectedModelo || !viewerRef.current) {
+        meshCalibrationRef.current = null;
+        modelLoadCallbacksRef.current.clearModelMesh();
+        modelLoadCallbacksRef.current.clearDioramaTerrainMask();
+        currentModelDataRef.current = null;
+        if (!selectedModelo || !isViewerReady || !viewerRef.current) {
             return;
         }
         const viewer = viewerRef.current;
+        let cancelled = false;
 
         // CASO ESPECIAL: Si es un Tramo Maestro (Streaming), no hay malla fija que procesar
         if (selectedModelo.url_archivo === 'STREAMING_LOCAL_SIN_MALLA') {
             currentModelDataRef.current = null;
             setModelMeshVersion(0);
             setCameraMode('orbit');
-            disableDioramaConstraints();
-            clearDioramaBox();
-            clearLocalOverlays();
+            modelLoadCallbacksRef.current.disableDioramaConstraints();
+            modelLoadCallbacksRef.current.clearDioramaBox();
+            modelLoadCallbacksRef.current.clearLocalOverlays();
             if (selectedModelo.metadata && selectedModelo.metadata.centro_utm) {
                 const { x, y } = selectedModelo.metadata.centro_utm;
                 const wgs = utmToWgs84(x, y, projectZone);
-                const sceneCamera = getSceneCamera(viewer);
+                const sceneCamera = modelLoadCallbacksRef.current.getSceneCamera(viewer);
                 if (!sceneCamera || !wgs) {
                     setIsGlobalLoading(false);
                     return;
@@ -2153,9 +2467,10 @@ export default function Vista3D() {
                 const parsedModelData = await loadModel(
                     selectedModelo,
                     projectZone,
-                    (percent) => setUploadProgress(percent)
+                    (percent) => { if (!cancelled) setUploadProgress(percent); }
                 );
 
+                if (cancelled || viewer.isDestroyed()) return;
                 const { rawVertices, rawMinZ, rawMaxZ } = parsedModelData;
 
                 // Calcular centro para el vuelo inicial
@@ -2165,17 +2480,10 @@ export default function Vista3D() {
                 const getLatestSelection = () => selectedProgressivaRef.current;
                 currentModelDataRef.current = parsedModelData;
                 // Nuevo modelo → se descarta el delta del modelo anterior y se renderiza
-                // de inmediato; la calibración de datum corrige la altura unos instantes después.
+                // sólo si hay selección; la calibración corrige la altura unos instantes después.
                 meshDatumOffsetRef.current = 0;
                 setModelMeshVersion(prev => prev + 1);
-                renderModelChunk(parsedModelData, getLatestSelection());
-
-                // Auto-calibración de datum: medir delta malla-vs-terreno y re-renderizar
-                calibrateMeshDatum().then((delta) => {
-                    if (delta && !viewerRef.current?.isDestroyed()) {
-                        renderModelChunk(currentModelDataRef.current, getLatestSelection());
-                    }
-                }).catch(() => { });
+                modelLoadCallbacksRef.current.renderModelChunk(parsedModelData, getLatestSelection());
 
                 const activeMesh = currentModelDataRef.current;
                 const activeMinZ = activeMesh?.activeMinZ ?? rawMinZ;
@@ -2196,21 +2504,20 @@ export default function Vista3D() {
                     // Si la progresiva seleccionada no tiene coordenadas válidas, se cae al centroide de la malla
                     const centerLon = selectedWgs ? selectedWgs.lon : sumLon / rawVertices.length;
                     const centerLat = selectedWgs ? selectedWgs.lat : sumLat / rawVertices.length;
-                    const sceneCamera = getSceneCamera(viewer);
+                    const sceneCamera = modelLoadCallbacksRef.current.getSceneCamera(viewer);
                     if (!sceneCamera) return;
 
                     if (latestSelection) {
-                        renderModelChunk(parsedModelData, latestSelection);
-                        renderLocalOverlay(latestSelection);
+                        modelLoadCallbacksRef.current.renderLocalOverlay(latestSelection);
                         window.setTimeout(() => {
-                            if (!viewerRef.current || viewerRef.current.isDestroyed()) return;
+                            if (cancelled || !viewerRef.current || viewerRef.current.isDestroyed() || selectedProgressivaRef.current !== latestSelection) return;
                             setCameraMode('diorama');
-                            focusOnSelectedProgressiva();
+                            modelLoadCallbacksRef.current.focusOnSelectedProgressiva();
                         }, 0);
                     } else {
                         window.setTimeout(() => {
-                            if (selectedProgressivaRef.current || pendingDioramaFocusRef.current) return;
-                            const centered = flyToGlobalContext();
+                            if (cancelled || viewer.isDestroyed() || selectedProgressivaRef.current || pendingDioramaFocusRef.current) return;
+                            const centered = modelLoadCallbacksRef.current.flyToGlobalContext();
                             hasInitialAutoCenterRef.current = centered;
                             if (centered) return;
                             sceneCamera.flyTo({
@@ -2221,6 +2528,7 @@ export default function Vista3D() {
                     }
                 }
             } catch (e) {
+                if (cancelled) return;
                 // Ignorar errores de abort (usuario cambió de modelo durante la carga)
                 if (e.name !== 'AbortError') {
                     console.error('[Vista3D] Error crítico cargando modelo:', e);
@@ -2230,8 +2538,11 @@ export default function Vista3D() {
         })();
 
         // Cancelar carga si el componente desmonta o el modelo cambia
-        return () => cancelLoad();
-    }, [Cartesian3, cancelLoad, clearDioramaBox, clearLocalOverlays, disableDioramaConstraints, flyToGlobalContext, focusOnSelectedProgressiva, getSceneCamera, loadModel, projectZone, renderLocalOverlay, renderModelChunk, selectedModelo]);
+        return () => {
+            cancelled = true;
+            cancelLoad();
+        };
+    }, [Cartesian3, cancelLoad, isViewerReady, loadModel, projectZone, selectedModelo]);
 
 
     useEffect(() => {
@@ -2246,40 +2557,80 @@ export default function Vista3D() {
         }
 
         renderModelChunk(currentModelDataRef.current, selectedProgressiva3D);
-    }, [clearDioramaBox, clearLocalOverlays, dioramaSize, modelMeshVersion, renderModelChunk, selectedModelo, selectedProgressiva3D]);
+        const activeModel = currentModelDataRef.current;
+        if (!selectedProgressiva3D || !activeModel?.activeVertices?.length) return;
+        const key = `${selectedProgressiva3D.id}_${selectedProgressiva3D.coordenada_este}_${selectedProgressiva3D.coordenada_norte}_${dioramaSize}`;
+        const previous = meshCalibrationRef.current;
+        if (previous?.vertices === activeModel.rawVertices && previous.key === key) return;
+        const calibration = { vertices: activeModel.rawVertices, key };
+        meshCalibrationRef.current = calibration;
+        calibrateMeshDatum(() => meshCalibrationRef.current === calibration && selectedProgressivaRef.current === selectedProgressiva3D)
+            .then((delta) => {
+                if (delta && meshCalibrationRef.current === calibration && selectedProgressivaRef.current === selectedProgressiva3D) {
+                    modelLoadCallbacksRef.current.renderModelChunk(currentModelDataRef.current, selectedProgressiva3D);
+                }
+            });
+    }, [calibrateMeshDatum, clearDioramaBox, clearLocalOverlays, dioramaSize, modelMeshVersion, renderModelChunk, selectedModelo, selectedProgressiva3D]);
 
     useEffect(() => {
         const viewer = viewerRef.current;
         if (!viewer || viewer.isDestroyed()) return;
 
-        // Salida del modo local: restaurar planeta/recortes y limpiar overlay y caja guía
-        // (con o sin malla cargada).
+        // Al deseleccionar: liberar el anclaje orbital, restaurar el terreno y limpiar overlay
         if (!selectedProgressiva3D) {
-            pendingDioramaFocusRef.current = null;
-            disableDioramaConstraints();
-            clearDioramaBox();
+            meshCalibrationRef.current = null;
+            clearModelMesh();
+            if (dioramaOrbitLockRef.current) {
+                dioramaOrbitLockRef.current = false;
+                try {
+                    const cam = viewer.scene?.camera;
+                    if (cam && typeof cam.lookAtTransform === 'function' && Cesium.Matrix4?.IDENTITY) {
+                        cam.lookAtTransform(Cesium.Matrix4.IDENTITY);
+                    }
+                } catch (e) { }
+                const ctrl = viewer.scene?.screenSpaceCameraController;
+                if (ctrl) {
+                    ctrl.enableTranslate = true;
+                    ctrl.enableLook = true;
+                    ctrl.minimumZoomDistance = 1;
+                    ctrl.maximumZoomDistance = Number.POSITIVE_INFINITY;
+                }
+            }
+            clearDioramaTerrainMask();
             clearLocalOverlays();
             return;
         }
 
-        // Con malla cargada el enfoque lo completa la cadena renderModelChunk → caja → cámara.
-        if (!selectedModelo || modelMeshVersion === 0 || !currentModelDataRef.current?.rawVertices?.length) {
-            // Sin malla: flyToProgressive ya construyó caja+overlay y voló directamente.
-            return;
-        }
-
         renderLocalOverlay(selectedProgressiva3D);
+    }, [clearModelMesh, clearDioramaTerrainMask, clearLocalOverlays, renderLocalOverlay, selectedProgressiva3D]);
 
-        if (!dioramaConstraintRef.current || !dioramaAnchorRef.current) {
-            return;
-        }
-
-        pendingDioramaFocusRef.current = null;
-        setCameraMode('diorama');
-        focusOnSelectedProgressiva();
-    }, [clearDioramaBox, clearLocalOverlays, focusOnSelectedProgressiva, modelMeshVersion, renderLocalOverlay, selectedModelo, selectedProgressiva3D]);
+    // ── OCULTAR GLOBO: solo proyecto (malla LandXML + trazado + progresivas) ──
+    useEffect(() => {
+        const viewer = viewerRef.current;
+        if (!isViewerStable(viewer)) return; // en el montaje inicial aún no existe: se reaplica al estar listo
+        console.log('[Vista3D] Ocultar Globo:', globeHidden ? 'ON (planeta oculto)' : 'OFF (planeta visible)');
+        viewer.scene.globe.show = !globeHidden;
+        // Atmósfera/estrellas/niebla fuera también: sin planeta no aportan nada
+        if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = !globeHidden;
+        if (viewer.scene.skyBox) viewer.scene.skyBox.show = !globeHidden;
+        if (viewer.scene.fog) viewer.scene.fog.enabled = !globeHidden;
+        if (viewer.scene.sun) viewer.scene.sun.show = !globeHidden;
+        if (viewer.scene.moon) viewer.scene.moon.show = !globeHidden;
+        // El trazado clampToGround no se dibuja sin globo: se libera el clamp mientras
+        // dura el modo (usa las alturas propias del KML) y se restaura al volver.
+        kmlDataSourcesRef.current.forEach((ds) => {
+            if (!ds?.entities?.values) return;
+            ds.entities.values.forEach((entity) => {
+                if (entity.polyline) entity.polyline.clampToGround = !globeHidden;
+            });
+        });
+        viewer.scene.requestRender();
+    }, [globeHidden, isViewerReady, isViewerStable]);
 
     useEffect(() => {
+        // Al seleccionar una progresiva se oculta lo global (marcadores, estratos batch,
+        // muro, trazado): solo se ve el chunk del LandXML + la columna elevada.
+        // Esto reduce la carga de render y enfoca la inspección.
         const isLocalMode = selectedProgressiva3D?.id != null;
         const showGlobalEstratos = showEstratosLayer && mapOpacity < 0.1;
 
@@ -2293,9 +2644,7 @@ export default function Vista3D() {
             }
 
             if (typeof entityId === 'string' && (entityId.startsWith('estrato-') || entityId.startsWith('calicata-empty-'))) {
-                entity.show = isLocalMode
-                    ? false
-                    : showGlobalEstratos;
+                entity.show = isLocalMode ? false : showGlobalEstratos;
             }
         });
 
@@ -2343,22 +2692,18 @@ export default function Vista3D() {
             ds.entities.values.forEach((entity) => {
                 if (!entity.polyline) return;
                 entity.polyline.show = !isLocalMode;
-                entity.polyline.width = isLocalMode ? 12.0 : 8.0;
-                entity.polyline.material = isLocalMode
-                    ? Color.CYAN.withAlpha(0.98)
-                    : Color.DODGERBLUE.withAlpha(0.9);
-                // El trazado solo atraviesa el terreno DENTRO del diorama local (guía intencional);
-                // en la vista global queda oculto tras las montañas.
-                entity.polyline.depthFailMaterial = isLocalMode ? Color.CYAN.withAlpha(0.95) : undefined;
-                entity.polyline.clampToGround = true;
-                entity.polyline.zIndex = isLocalMode ? 40 : 20;
+                entity.polyline.width = 8.0;
+                entity.polyline.material = Color.DODGERBLUE.withAlpha(0.9);
+                entity.polyline.depthFailMaterial = undefined;
+                entity.polyline.clampToGround = !globeHidden;
+                entity.polyline.zIndex = 20;
             });
         });
 
         if (viewer && !viewer.isDestroyed()) {
             viewer.scene.requestRender();
         }
-    }, [mapOpacity, projectZone, selectedProgressiva3D, showEstratosLayer, soilData, buildGeologyWall, currentZExag, zExag]);
+    }, [mapOpacity, projectZone, selectedProgressiva3D, showEstratosLayer, soilData, buildGeologyWall, currentZExag, zExag, globeHidden]);
 
     // ── EXAGERACIÓN GLOBAL COHERENTE (globo + muro) ──────────────────────────
     // El globo exagera alrededor de zBase (relativeHeight), la MISMA fórmula de la malla:
@@ -2500,8 +2845,31 @@ export default function Vista3D() {
                         onClose={() => setSelectedEstratoTooltip(null)}
                     />
 
+                    {/* Popup de ensayos de la progresiva seleccionada (esquina superior izquierda) */}
+                    {selectedProgressiva3D && ensayosPopupOpen && (
+                        <EnsayosPopup
+                            key={selectedProgressiva3D.id}
+                            progresiva={selectedProgressiva3D}
+                            ensayos={ensayosData}
+                            onEstratoSeleccionado={handleEstratoSeleccionado}
+                            onClose={() => setEnsayosPopupOpen(false)}
+                        />
+                    )}
+
+                    {/* Botón para reabrir el popup de ensayos tras cerrarlo */}
+                    {selectedProgressiva3D && !ensayosPopupOpen && (
+                        <button
+                            onClick={() => setEnsayosPopupOpen(true)}
+                            className="absolute top-4 left-4 z-30 flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/90 backdrop-blur-xl border border-slate-700 text-slate-300 hover:text-white hover:border-blue-500/50 transition-all shadow-lg"
+                            title="Ver ensayos de la progresiva"
+                        >
+                            <i className="fa-solid fa-flask-vial text-blue-400 text-xs"></i>
+                            <span className="text-[11px] font-black uppercase tracking-wider">Ensayos</span>
+                        </button>
+                    )}
+
                     {/* Botones de Estilo de Capa Flotantes */}
-                    <div className={`absolute top-6 transition-all duration-300 flex flex-col gap-3 z-30 ${isRightOpen ? 'right-[344px]' : 'right-6'}`}>
+                    <div className={`absolute top-6 transition-all duration-300 flex flex-col gap-3 z-30 ${isRightOpen ? 'right-[408px]' : 'right-6'}`}>
                         {['hipso', 'malla', 'estratos'].map(style => (
                             <button
                                 key={style}
@@ -2520,7 +2888,7 @@ export default function Vista3D() {
                     {/* Botón Flotante para Centrar Tramo */}
                     <button
                         onClick={centerMap}
-                        className={`absolute bottom-6 transition-all duration-300 w-12 h-12 rounded-xl flex items-center justify-center shadow-xl border z-30 ${isRightOpen ? 'right-[344px]' : 'right-6'} ${mapStyle === 'hipso'
+                        className={`absolute bottom-6 transition-all duration-300 w-12 h-12 rounded-xl flex items-center justify-center shadow-xl border z-30 ${isRightOpen ? 'right-[408px]' : 'right-6'} ${mapStyle === 'hipso'
                             ? 'bg-blue-600 border-blue-400 text-white'
                             : 'bg-slate-900/80 backdrop-blur-md border-slate-700 text-slate-400 hover:text-white'
                             }`}
@@ -2570,21 +2938,11 @@ export default function Vista3D() {
                     isOpen={isRightOpen}
                     mapOpacity={mapOpacity}
                     setMapOpacity={setMapOpacity}
-                    zExag={zExag}
-                    setZExag={setZExag}
-                    showEstratosLayer={showEstratosLayer}
-                    setShowEstratosLayer={setShowEstratosLayer}
-                    cameraMode={cameraMode}
-                    setCameraMode={setCameraMode}
-                    dioramaSize={dioramaSize}
-                    setDioramaSize={setDioramaSize}
                     selectedProgressiva3D={selectedProgressiva3D}
-                    setSelectedProgressiva3D={setSelectedProgressiva3D}
-                    focusOnSelectedProgressiva={focusOnSelectedProgressiva}
                     soilData={soilData}
                     flyToProgressive={flyToProgressive}
-                    corridorClip={corridorClip}
-                    setCorridorClip={setCorridorClip}
+                    globeHidden={globeHidden}
+                    setGlobeHidden={setGlobeHidden}
                 />
             </div>
         </div>

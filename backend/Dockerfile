@@ -1,5 +1,5 @@
-#Usa Node.js 18 como base
-FROM node:18
+#Usa Node.js 20 como base
+FROM node:20
 
 # Instalar GDAL/OGR y sus dependencias + PYTHON
 # Actualizar la lista de paquetes e instalar gdal-bin y python

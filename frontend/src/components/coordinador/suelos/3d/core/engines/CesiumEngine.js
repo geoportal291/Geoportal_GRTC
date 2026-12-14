@@ -11,6 +11,7 @@ export class CesiumEngine {
         this.primitivesMap = new Map();
         this.imageryLayers = new Map();
         this.pickHandler = null;
+        this.performanceCleanup = null;
     }
 
     /**
@@ -33,7 +34,7 @@ export class CesiumEngine {
             try {
                 terrainProvider = await Cesium.createWorldTerrainAsync({
                     requestWaterMask: false,
-                    requestVertexNormals: true,
+                    requestVertexNormals: false,
                 });
             } catch (e) {
                 console.warn('[CesiumEngine] No se pudo cargar terreno Cesium Ion:', e);
@@ -70,6 +71,10 @@ export class CesiumEngine {
             selectionIndicator: false,
             requestRenderMode: true,
             maximumRenderTimeChange: Infinity,
+            targetFrameRate: 30,
+            useBrowserRecommendedResolution: true,
+            msaaSamples: 1,
+            shadows: false,
             // baseLayer:false evita el asset Ion por defecto del Viewer (401 sin token);
             // la base satelital Esri se agrega siempre más abajo.
             baseLayer: false,
@@ -103,6 +108,8 @@ export class CesiumEngine {
             this.viewer.scene.globe.tileCacheSize = 50;
         }
 
+        this.configurePerformance(container);
+
         // Configurar controlador de cámara
         const controller = this.viewer.scene.screenSpaceCameraController;
         controller.inertiaSpin = 0.5;
@@ -112,10 +119,53 @@ export class CesiumEngine {
         return this;
     }
 
+    configurePerformance(container) {
+        const viewer = this.viewer;
+        const memory = navigator.deviceMemory;
+        const cores = navigator.hardwareConcurrency;
+        const modestDevice = (memory && memory <= 4) || (cores && cores <= 4);
+        const pixelBudget = modestDevice ? 900000 : 1500000;
+        const updateResolution = () => {
+            if (viewer.isDestroyed()) return;
+            const pixels = Math.max(1, container.clientWidth * container.clientHeight);
+            // Presupuesto de píxeles también al entrar a pantalla completa en monitores 4K.
+            viewer.resolutionScale = Math.min(1, Math.sqrt(pixelBudget / pixels));
+            viewer.scene.requestRender();
+        };
+        const onVisibilityChange = () => {
+            if (viewer.isDestroyed()) return;
+            viewer.useDefaultRenderLoop = !document.hidden;
+            if (!document.hidden) {
+                updateResolution();
+                viewer.resize();
+            }
+        };
+        viewer.scene.highDynamicRange = false;
+        viewer.scene.globe.maximumScreenSpaceError = modestDevice ? 8 : 4;
+        viewer.scene.globe.tileCacheSize = modestDevice ? 30 : 50;
+        viewer.scene.globe.preloadSiblings = false;
+        // FXAA conserva suavizado sin cuatro muestras MSAA por píxel.
+        viewer.scene.postProcessStages.fxaa.enabled = true;
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateResolution) : null;
+        if (observer) observer.observe(container);
+        window.addEventListener('resize', updateResolution);
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        onVisibilityChange();
+        this.performanceCleanup = () => {
+            if (observer) observer.disconnect();
+            window.removeEventListener('resize', updateResolution);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+        };
+    }
+
     /**
      * Destrucción limpia del motor.
      */
     destroy() {
+        if (this.performanceCleanup) {
+            this.performanceCleanup();
+            this.performanceCleanup = null;
+        }
         if (this.pickHandler) {
             this.pickHandler.destroy();
             this.pickHandler = null;

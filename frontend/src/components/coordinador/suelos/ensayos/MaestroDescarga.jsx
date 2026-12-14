@@ -56,13 +56,17 @@ export default function MaestroDescarga({ tramoId }) {
     {error && <p role="alert">{error}</p>}
     {archivo && <div role="status" className="mt-2">
       <p>Incluidos: {archivo.resumen.calicatas ?? 0} calicatas y {archivo.resumen.ensayos ?? 0} ensayos.</p>
-      {archivo.resumen.omitidos > 0 && <p>Registros omitidos: {archivo.resumen.omitidos}.</p>}
+      {archivo.resumen.integrados != null && <p>Ensayos integrados en el maestro: {archivo.resumen.integrados}.</p>}
+      {archivo.resumen.omitidos != null && <p>Registros omitidos: {archivo.resumen.omitidos}.</p>}
       {archivo.resumen.tipos_pendientes?.length > 0 && <p>Tipos pendientes: {archivo.resumen.tipos_pendientes.join(', ')}.</p>}
+      {(archivo.resumen.omitidos > 0 || archivo.resumen.tipos_pendientes?.length > 0) &&
+        <p>Hay ensayos omitidos o tipos pendientes de integrar. Revisa los avisos antes de usar el maestro como entregable.</p>}
       {archivo.resumen.total_avisos > 0 && <>
-        <p>El archivo tiene {archivo.resumen.total_avisos} avisos. Puede contener ensayos sin integrar; no representa paridad completa.</p>
+        <p>El archivo tiene {archivo.resumen.total_avisos} avisos. Revisa los datos faltantes y las observaciones detalladas.</p>
         <ul>{archivo.resumen.avisos.map((aviso, index) => <li key={index}>{aviso}</li>)}</ul>
         {archivo.resumen.total_avisos > archivo.resumen.avisos.length && <p>Los avisos restantes están en la hoja de notas del archivo.</p>}
       </>}
+      <p>La generación del archivo no verifica la ejecución de macros en Excel.</p>
       <button type="button" className="btn btn-primary" onClick={descargar}>
         {archivo.resumen.total_avisos > 0 ? 'Descargar con los avisos indicados' : 'Descargar maestro'}
       </button>

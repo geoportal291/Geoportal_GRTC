@@ -25,6 +25,7 @@ import {
 } from './patronesEstrato';
 import {
     construirPanelEnsayos,
+    resumirResultadosEnsayo,
     resetCacheEnsayos
 } from './ensayosPerfil';
 
@@ -252,11 +253,11 @@ export default function PerfilEstratigraficoVista({ tramo }) {
                 { k: 'Patrón', v: patron.matched ? (patron.nombre_material || '—') : 'Genérico (sin match)' }
             ];
             (estrato.ensayos || []).forEach((ens) => {
-                filas.push({ k: 'Ensayo', v: `${ens.tipo_ensayo_descripcion || ens.config_key || ''} · ${ens.nombre_ensayo || ens.codigo_ensayo || ''}` });
+                filas.push({ k: ens.tipo_ensayo_descripcion || ens.config_key || 'Ensayo', v: resumirResultadosEnsayo(ens) });
             });
             return {
                 estratoId: estrato.id,
-                titulo: `${progresiva.nombre || progresiva.codigo} — ${estrato.nombre || 'Sin material'}`,
+                titulo: `${progresiva.nombre || progresiva.codigo} — ${estrato.nombre?.trim() || patron.nombre_material?.trim() || 'Material sin identificar'}`,
                 filas
             };
         });
