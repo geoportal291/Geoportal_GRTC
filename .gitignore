@@ -48,3 +48,54 @@ __pycache__/
 
 # Respaldos privados previos a migraciones de configuración
 /.private-backups/
+
+# Credenciales y copias locales de la base de datos
+/Escritorio.conf
+/data/calvemegarecuperacion.txt
+/db/antes24/*.conf
+/db/antes24/backup*.sql
+/db/antes24/geoportal.sql
+/db/antes24/geoportal_cleaned.sql
+/db/bacapas/
+/db/backup*.sql
+/db/backend_blue_shape_6900.sql
+/db/data-*.csv
+
+# Copias de trabajo y pruebas locales de CU104
+/db/aislado_cu104/
+/db/FORMATO_MTC_San_Pablo_copia_trabajo.xlsm
+/db/PROCTOR_CU104_IMPORT_BORRADOR_LOCAL_NO_PROD.xlsx
+/db/RECUPERACION_CU104_datos_ensayos.xlsx
+/backend/services/configProctorCu104Local.js
+/backend/services/pruebaImportProctorCu104Local.js
+/backend/services/servidorCu104Local.js
+
+# Documentos y exportaciones locales
+/frontend/src/ensayos/*.pdf
+/frontend/src/ensayos/*.SQL
+/frontend/src/ensayos/*.sql
+/frontend/src/ensayos/plantilla_importacion_tramos (1).xlsx
+/frontend/estructura.txt
+/frontend/flyctl
+*.lnk
+/match.txt
+/CHESCO/*.docx
+/CHESCO/*.pdf
+/Slorse/fotos_quellouno.docx
+/img/
+/tmp/
+/output/
+
+# Registros, copias auxiliares y resultados generados
+/backend/.fly-temp/
+/backend/deploy_logs.txt
+/backend/logs_utf8.txt
+/backend/upload_routes*.txt
+/backend/remote_index*.js
+/backend/out.kml
+/backend/out_node.kml
+/backend/test_geoportal_export.kml
+/backend/OCR/resultados.json
+/scripts/xlsm_builder/estructura_bd_completa.txt
+/scripts/xlsm_builder/maestro_build_log.json
+/scripts/xlsm_builder/san_pablo_reporte.json
